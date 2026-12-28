@@ -3,14 +3,16 @@
 只用标准库（zipfile / tarfile / tomllib），没有第三方构建依赖，
 所以 uv build / pip wheel 在离线环境也能出包。
 
+ShadcnWidgetTools 的 PySide6 可复用库 shadcn 与参考示例 example/ 分开：
+发行包只收集 src/shadcn 下的库模块，不包含 example/ 的窗口、页面与译文表。
 打出来的 wheel 把 shiboken 绑定模块 ShadcnWidgetTools.pyd、
 ShadcnWidgetTools.dll 与 std::function 适配扩展 _shadcn_callbacks.pyd 放进
-shadcn_pyside/_native/，装完即用：
+shadcn/_native/，装完即可导入库：
 不再需要 SHADCN_BINDING_DIR / SHADCN_INSTALL_DIR 环境变量，也不依赖仓库目录。
 
 原生文件来源（按顺序）：
   1. 环境变量 SHADCN_NATIVE_DIR 指向的目录（必须同时含三个原生文件）
-  2. src/shadcn_pyside/_native/
+  2. src/shadcn/_native/
   3. 仓库 build/pyside-binding-*/ShadcnWidgetTools.pyd + install/pyside610/bin/ShadcnWidgetTools.dll
 缺文件时若设了 SHADCN_AUTO_BUILD=1 且给了 SHADCN_QT_DIR，会先调 bindings/pyside6/build.ps1 现场编译。
 """
@@ -19,6 +21,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import sysconfig
@@ -29,12 +32,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "src"
-PKG = SRC / "shadcn_pyside"
+PKG = SRC / "shadcn"
 REPO = ROOT
-DIST_NAME = "shadcn_pyside"
+DIST_NAME = "shadcn"
 NATIVE_DIRNAME = "_native"
 NATIVE_FILES = ("ShadcnWidgetTools.pyd", "ShadcnWidgetTools.dll", "_shadcn_callbacks.pyd")
-GENERATOR = "shadcn-pyside-build-backend 1.0"
+GENERATOR = "shadcn-build-backend 1.0"
 PYD_SEARCH = (
     REPO / "build" / "pyside-binding-auto",
     REPO / "build" / "pyside-binding-all",
@@ -51,7 +54,29 @@ def _project() -> dict:
 
 
 def _version() -> str:
-    return _project()["version"]
+    version = _project()["version"]
+    cpp_version = _cpp_version()
+    if cpp_version is not None and cpp_version != version:
+        raise RuntimeError(
+            f"Python 包版本 {version} 必须与 C++ 子模块的 project VERSION {cpp_version} 一致；"
+            "请同步修改 pyproject.toml 的 project.version。"
+        )
+    return version
+
+
+def _cpp_version() -> str | None:
+    """读取仓库内 C++ 子模块的 CMake project 版本；从 sdist 构建时子模块不存在。"""
+    path = ROOT / "shadcnwidgettools" / "CMakeLists.txt"
+    if not path.is_file():
+        return None
+    match = re.search(
+        r"^\s*project\s*\(\s*ShadcnFramework\s+VERSION\s+([0-9]+(?:\.[0-9]+)+)\b",
+        path.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    if not match:
+        raise RuntimeError(f"无法从 {path} 解析 C++ 项目版本")
+    return match.group(1)
 
 
 def _dist_info() -> str:
@@ -130,7 +155,7 @@ def _native_sources() -> dict:
 
 def _package_entries() -> list:
     entries = []
-    native_prefix = f"shadcn_pyside/{NATIVE_DIRNAME}/"
+    native_prefix = f"shadcn/{NATIVE_DIRNAME}/"
     for path in sorted(PKG.rglob("*")):
         if path.is_dir() or "__pycache__" in path.parts:
             continue
@@ -251,7 +276,7 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
     tag = _binary_tag()
     entries = [(arcname, path.read_bytes()) for arcname, path in _package_entries()]
     for name, path in _native_sources().items():
-        entries.append((f"shadcn_pyside/{NATIVE_DIRNAME}/{name}", path.read_bytes()))
+        entries.append((f"shadcn/{NATIVE_DIRNAME}/{name}", path.read_bytes()))
     entries.extend(_metadata_entries(tag, pure=False))
     filename = f"{DIST_NAME}-{_version()}-{tag}.whl"
     return _write_wheel(wheel_directory, filename, entries)

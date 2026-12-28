@@ -14,7 +14,9 @@ import time
 import traceback
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
 
 from shiboken6 import isValid
 from PySide6.QtCore import QCoreApplication, QEvent
@@ -23,13 +25,13 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 app = QApplication(sys.argv[:1])
-from shadcn_pyside import app as app_module
-from shadcn_pyside import i18n
-from shadcn_pyside.bootstrap import load
+from example import app as app_module
+from example import i18n
+from shadcn.bootstrap import load
 
 app_module._configure_application(app)
 S = load()
-from shadcn_pyside.shell import MainWindow
+from example.shell import MainWindow
 
 # 源串是简体中文；其余语言要求标题、说明、分区标题和按钮确实换成对应译文。
 EXPECTED = {

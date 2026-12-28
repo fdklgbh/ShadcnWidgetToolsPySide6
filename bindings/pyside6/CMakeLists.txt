@@ -105,7 +105,7 @@ target_include_directories("${module_name}" PRIVATE "${SHADCN_PY_GEN_DIR}")
 target_link_libraries("${module_name}" PRIVATE Qt6::Widgets Qt6::Gui Qt6::Core)
 
 # 4) 绑定层回调适配：std::function 不能由通用 typesystem 翻译。这个很小的
-#    CPython 扩展把这些原生重载暴露给 shadcn_pyside.callbacks；不改组件库。
+#    CPython 扩展把这些原生重载暴露给 shadcn.callbacks；不改组件库。
 #    它和生成的绑定模块放在同一构建目录，bootstrap.load() 随后安装补丁。
 add_library(_shadcn_callbacks MODULE callback_bridge.cpp)
 target_link_libraries(_shadcn_callbacks PRIVATE

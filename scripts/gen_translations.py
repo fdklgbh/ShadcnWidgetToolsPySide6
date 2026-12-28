@@ -2,11 +2,11 @@
 
 C++ 示例用 qt_add_translations 把 ShadcnWidgetToolsExample_*.ts 编译成 .qm 并嵌入资源，再用
 ShadI18n 安装；.qm 只在 tr() 上下文精确匹配时生效，而 Python 版页面里都是普通字符串字面量，
-所以这里把「源串 → 译文」抽成 JSON 表，运行时由 shadcn_pyside/i18n.py 做替换。
+所以这里把「源串 → 译文」抽成 JSON 表，运行时由 example/i18n.py 做替换。
 
 用法：
     python scripts/gen_translations.py [--ts-dir DIR] [--out FILE]
-默认读取 shadcnwidgettools/ShadcnWidgetToolsExample/i18n 下的 4 个 .ts，写到 src/shadcn_pyside/data/translations.json.gz
+默认读取 shadcnwidgettools/ShadcnWidgetToolsExample/i18n 下的 4 个 .ts，写到 example/data/translations.json.gz
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_TS_DIR = os.path.normpath(os.path.join(HERE, "..", "shadcnwidgettools", "ShadcnWidgetToolsExample", "i18n"))
-DEFAULT_OUT = os.path.normpath(os.path.join(HERE, "..", "src", "shadcn_pyside", "data", "translations.json.gz"))
+DEFAULT_OUT = os.path.normpath(os.path.join(HERE, "..", "example", "data", "translations.json.gz"))
 PREFIX = "ShadcnWidgetToolsExample_"
 LANGUAGES = ("en", "zh_TW", "ja", "ko")
 

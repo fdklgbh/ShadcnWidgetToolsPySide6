@@ -14,7 +14,7 @@ from PySide6.QtCore import QDate, QTime, Qt
 from PySide6.QtGui import QColor, QTextCharFormat, QKeySequence, QAction
 from PySide6.QtWidgets import QApplication, QStackedWidget, QWidget
 app = QApplication(sys.argv[:1])
-from shadcn_pyside.bootstrap import load
+from shadcn.bootstrap import load
 S = load()
 
 results = []

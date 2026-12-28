@@ -1,0 +1,22 @@
+[project]
+name = "shadcn-example"
+version = "1.8.5"
+description = "ShadcnWidgetTools 的 PySide6 参考示例（独立于 shadcn 库发行）"
+requires-python = ">=3.12"
+dependencies = [
+    "shadcn",
+    "pyside6==6.10.1",
+]
+
+[project.scripts]
+# 在仓库根目录运行 `uv run example`；入口属于本包，不在 shadcn wheel 中。
+example = "example:main"
+
+[tool.uv.sources]
+shadcn = { workspace = true }
+
+[build-system]
+# 只用标准库：editable 安装指向仓库根，构建 example wheel 时只收本目录的示例文件。
+requires = []
+build-backend = "build_backend"
+backend-path = ["."]

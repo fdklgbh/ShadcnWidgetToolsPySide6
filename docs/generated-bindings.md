@@ -41,7 +41,7 @@
 shiboken6 的通用 typesystem 无法把 C++ `std::function` 自动翻译成 Python 可调用对象，生成器会跳过下面这些重载（日志中的 `unmatched type`）。本次没有改上游组件，也没有让生成器“理解” `std::function`；改动集中在绑定层：
 
 - `bindings/pyside6/callback_bridge.cpp` 编译为 `_shadcn_callbacks.pyd`，负责取得 GIL、把原生指针/日期参数转成 Python 可处理的整数，并让原生 `std::function` 持有 Python 可调用对象。
-- `src/shadcn_pyside/callbacks.py` 定义公开的 Python 入口、类型校验、返回值检查和保活；`bootstrap.load()` 在主绑定加载后自动调用 `callbacks.install(Shad)`。直接 `import ShadcnWidgetTools` 时不会自动安装，需要 Python 入口时请调用 `shadcn_pyside.callbacks.install(ShadcnWidgetTools)`（若用 `bootstrap.load()`，已安装，不必重复调用）。
+- `src/shadcn/callbacks.py` 定义公开的 Python 入口、类型校验、返回值检查和保活；`bootstrap.load()` 在主绑定加载后自动调用 `callbacks.install(Shad)`。直接 `import ShadcnWidgetTools` 时不会自动安装，需要 Python 入口时请调用 `shadcn.callbacks.install(ShadcnWidgetTools)`（若用 `bootstrap.load()`，已安装，不必重复调用）。
 
 | C++ 接口 | Python 侧用法（`Shad` 已安装适配） |
 | --- | --- |
@@ -56,6 +56,6 @@ shiboken6 的通用 typesystem 无法把 C++ `std::function` 自动翻译成 Pyt
 
 ## 迁移边界
 
-- **组件可用 ≠ 示例页也更新了。** 原生组件库和绑定已到 v1.8.5，包版本号和侧栏显示 1.8.5；`pages/` 的 109 个页面仍以 v1.8.1 示例为基线，上游 v1.8.2–v1.8.5 对 42 个示例页的改动没有搬过来。新组件 API 可在 Python 里直接调用，不依赖示例页先更新。
+- **组件可用 ≠ 示例页也更新了。** 原生组件库和绑定已到 v1.8.5，包版本号和侧栏显示 1.8.5；`example/pages/` 的 109 个页面仍以 v1.8.1 示例为基线，上游 v1.8.2–v1.8.5 对 42 个示例页的改动没有搬过来。新组件 API 可在 Python 里直接调用，不依赖示例页先更新。
 - **生成的是绑定源码 + 二进制，不是纯 Python 组件。** wheel 只适用于 CPython 3.12 / Windows x64，且仍依赖 `pyside6==6.10.1`；其它平台和 Python ABI 需要分别重编。
 - **`scripts/migrate_example_page.py` 不是这条生成链。** 它是早先对示例页做的受控子集转写试验，只通过 3/111 个样例，既不完整也不用于生产；见 [示例页转写试验](migration-trial.md)。

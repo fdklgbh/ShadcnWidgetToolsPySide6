@@ -90,13 +90,13 @@ python -c "import os, shiboken6_generator as s; print(os.path.join(os.path.dirna
 
 ### `std::function` 回调适配
 
-`callback_bridge.cpp` 是绑定层的 CPython 扩展，只有五个内部桥接函数；对外的 Python API 在 `src/shadcn_pyside/callbacks.py`。它补上四类通用 typesystem 跳过的重载：`ShadDataTable.setRowDetailFactory(factory)`、`ShadDatePicker.addPreset(text, resolver)`、`ShadTabView.setDetachHandler(handler)` 和 `ShadToastOptions.onAction`。原生组件仍用上游的 `std::function` 签名，不需要改组件源码。
+`callback_bridge.cpp` 是绑定层的 CPython 扩展，只有五个内部桥接函数；对外的 Python API 在 `src/shadcn/callbacks.py`。它补上四类通用 typesystem 跳过的重载：`ShadDataTable.setRowDetailFactory(factory)`、`ShadDatePicker.addPreset(text, resolver)`、`ShadTabView.setDetachHandler(handler)` 和 `ShadToastOptions.onAction`。原生组件仍用上游的 `std::function` 签名，不需要改组件源码。
 
-用参考应用时，`shadcn_pyside.bootstrap.load()` 会导入主绑定并自动调用 `callbacks.install(Shad)`；wheel 同时带三个原生文件。若在别的 Python 工程中直接 `import ShadcnWidgetTools`，请先把绑定目录加入 `sys.path`（同时让 `shadcn_pyside` 可导入），再执行下面这段；只导入主绑定不会自动获得回调入口。
+用参考应用时，`shadcn.bootstrap.load()` 会导入主绑定并自动调用 `callbacks.install(Shad)`；wheel 同时带三个原生文件。若在别的 Python 工程中直接 `import ShadcnWidgetTools`，请先把绑定目录加入 `sys.path`（同时让 `shadcn` 可导入），再执行下面这段；只导入主绑定不会自动获得回调入口。
 
 ```python
 import ShadcnWidgetTools as Shad
-from shadcn_pyside.callbacks import install
+from shadcn.callbacks import install
 
 install(Shad)
 table.setRowDetailFactory(lambda row: row_widget(row))  # QWidget 或 None

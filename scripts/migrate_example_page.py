@@ -607,8 +607,8 @@ class Renderer:
             lines.append("from PySide6.QtCore import Qt")
             lines.append("")
         lines += [
-            "from shadcn_pyside.bootstrap import load",
-            "from shadcn_pyside.pages.example import ExamplePage",
+            "from shadcn.bootstrap import load",
+            "from example.pages.example import ExamplePage",
             "",
             "Shad = load()",
             "",

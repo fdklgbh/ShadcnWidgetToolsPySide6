@@ -2,6 +2,12 @@ version = 1
 revision = 5
 requires-python = ">=3.12"
 
+[manifest]
+members = [
+    "shadcn",
+    "shadcn-example",
+]
+
 [[package]]
 name = "pyside6"
 version = "6.10.1"
@@ -51,8 +57,8 @@ wheels = [
 ]
 
 [[package]]
-name = "shadcn-pyside"
-version = "0.1.0"
+name = "shadcn"
+version = "1.8.5"
 source = { editable = "." }
 dependencies = [
     { name = "pyside6" },
@@ -60,6 +66,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "shadcn-example" },
     { name = "shiboken6-generator" },
 ]
 
@@ -67,7 +74,25 @@ dev = [
 requires-dist = [{ name = "pyside6", specifier = "==6.10.1" }]
 
 [package.metadata.requires-dev]
-dev = [{ name = "shiboken6-generator", specifier = "==6.10.1" }]
+dev = [
+    { name = "shadcn-example", editable = "example" },
+    { name = "shiboken6-generator", specifier = "==6.10.1" },
+]
+
+[[package]]
+name = "shadcn-example"
+version = "1.8.5"
+source = { editable = "example" }
+dependencies = [
+    { name = "pyside6" },
+    { name = "shadcn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pyside6", specifier = "==6.10.1" },
+    { name = "shadcn", editable = "." },
+]
 
 [[package]]
 name = "shiboken6"

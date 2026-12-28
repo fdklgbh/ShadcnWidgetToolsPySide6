@@ -1,8 +1,8 @@
 """逐项比对脚本生成页与手写页（控件状态、布局树、截图与信号联动）。
 
 运行前提：已在仓库根目录初始化子模块并按 README 构建原生绑定，然后执行：
-    PYTHONUTF8=1 PYTHONPATH=src .venv/Scripts/python.exe scripts/check_migration_trial.py
-或使用已安装 shadcn_pyside 的 Python 环境。脚本只读取代码，不改动生产页面或注册表。
+    .venv/Scripts/python.exe scripts/check_migration_trial.py
+脚本只读取代码，不改动生产示例页面或注册表。
 """
 from __future__ import annotations
 
@@ -16,15 +16,21 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QWidget
 
-from shadcn_pyside.app import _configure_application
-from shadcn_pyside.bootstrap import load
+from shadcn.bootstrap import load
+
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
+
+from example.app import _configure_application
 
 
 SAMPLES = Path(__file__).resolve().parent.parent / "docs" / "migration-trial-samples"
 CASES = {
-    "CheckboxPage": "shadcn_pyside.pages.forms.checkbox_page",
-    "BadgePage": "shadcn_pyside.pages.display.badge_page",
-    "SwitchPage": "shadcn_pyside.pages.forms.switch_page",
+    "CheckboxPage": "example.pages.forms.checkbox_page",
+    "BadgePage": "example.pages.display.badge_page",
+    "SwitchPage": "example.pages.forms.switch_page",
 }
 
 

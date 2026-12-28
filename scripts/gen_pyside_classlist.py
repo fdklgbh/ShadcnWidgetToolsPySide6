@@ -20,7 +20,7 @@ CLASS_RE = re.compile(r"(?:class|struct)\s+SHADCN_(?:LUA_|MAP_)?EXPORT\s+(\w+)(?
 # QLayout 子类自动跳过：shiboken 会为 addItem(QLayoutItem*)/itemAt()/takeAt() 生成
 # addLayoutOwnership(...) 调用，而该助手只存在于 PySide6 自己的构建树（不随 SDK 分发），
 # 编译失败；把它们 reject 掉又会让类变成「抽象类不可实例化」。
-# Python 侧已有等价实现：src/shadcn_pyside/flow_layout.py
+# Python 侧已有等价实现：src/shadcn/flow_layout.py
 UNBINDABLE_BASES = {"QLayout"}
 
 # 默认排除：只做 Lua/C++ 互操作内部细节，或对 Python 侧没有意义的类

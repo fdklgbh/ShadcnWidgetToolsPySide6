@@ -26,7 +26,7 @@ shots/
 /ShadcnWidgetTools-readme.txt
 
 # shiboken 生成的绑定模块与库 DLL（由 bindings/pyside6/build.ps1 产出，不入库）
-src/shadcn_pyside/_native/
+src/shadcn/_native/
 
 # Python 字节码与扩展模块
 __pycache__/

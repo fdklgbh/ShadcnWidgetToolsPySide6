@@ -1,7 +1,7 @@
 """由 migrate_example_page.py 从 SwitchPage.cpp 的受支持子集生成（实验产物）。"""
 
-from shadcn_pyside.bootstrap import load
-from shadcn_pyside.pages.example import ExamplePage
+from shadcn.bootstrap import load
+from example.pages.example import ExamplePage
 
 Shad = load()
 

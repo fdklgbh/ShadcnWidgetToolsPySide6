@@ -2,10 +2,11 @@
 
 目标：把 `shadcnwidgettools/ShadcnWidgetToolsExample/ExamplePage/*Page.cpp` 逐页 1:1 移植成 Python，
 控件、文字、层级、间距、图标都要与 C++ 版一致。
+示例应用与可复用的 `shadcn` 库分开放：以下页面、UI 辅助和语言层都在仓库根目录的 `example/` 中，不进入 wheel。
 
 ## 1. 文件与命名
 
-- 页面放在 `src/shadcn_pyside/pages/<分组>/<模块>.py`，分组目录：
+- 页面放在 `example/pages/<分组>/<模块>.py`，分组目录：
   `actions`（按钮与操作）、`forms`（数据录入）、`display`（数据展示）、
   `feedback`（反馈）、`overlays`（浮层与窗口）、`navigation`（导航与布局）。
 - 一个 C++ 页面文件对应一个 Python 模块，类名沿用 C++（`BadgePage`、`CardPage`…），
@@ -15,8 +16,8 @@
 ## 2. 页面骨架
 
 ```python
-from shadcn_pyside.bootstrap import load
-from shadcn_pyside.pages.example import ExamplePage, FIELD_WIDTH, vbox, hbox, add_layout, keep
+from shadcn.bootstrap import load
+from example.pages.example import ExamplePage, FIELD_WIDTH, vbox, hbox, add_layout, keep
 
 Shad = load()
 
@@ -57,7 +58,7 @@ API：
    `card.contentLayout().addLayout(x)` 之后一定调 `add_layout()`（或直接用 `vbox/hbox`，
    它们会自动保活）。否则包装器被回收 → C++ 对象销毁 → 访问冲突崩溃。
 3. **流式排列只用 `add_row`**。`ShadFlowLayout` 没有绑定；`add_row` 内部用
-   `shadcn_pyside.flow_layout.FlowLayout`。不要自己 `FlowLayout()` 后先加控件再挂布局，
+   `shadcn.flow_layout.FlowLayout`。不要自己 `FlowLayout()` 后先加控件再挂布局，
    顺序必须是「先 `card.contentLayout().addLayout(row)`，再 `row.addWidget(...)`」
    （`add_row` 已经处理）。
 
@@ -111,7 +112,7 @@ API：
    之后切主题仍会执行并访问已删除的 `QLabel` / `ShadWatermark` / `ShadAvatar`，控制台满屏
    `Internal C++ object already deleted`。
 
-   `app.py` 另有兜底：`exec()` 返回后 `sys.stdout.flush()` + `os._exit(code)`，
+   `example/app.py` 另有兜底：`exec()` 返回后 `sys.stdout.flush()` + `os._exit(code)`，
    跳过解释器收尾，退出码干净且不会拉出转储。
 
 ## 4. 常用绑定速查
@@ -137,14 +138,14 @@ API：
   `geometry` 会收到 `False`。用 `action.triggered.connect(lambda _checked=False: self._open_settings())`。
 - **`WA_DeleteOnClose` 的对话框引用会悬空**：存下来的对话框被关掉后，Python 变量指向的是已删除的
   C++ 对象，碰任何方法都抛 `RuntimeError: Internal C++ object already deleted`。取值前用
-  `shiboken6.isValid(obj)` 检查（见 `shell.py` 的 `_live_settings_dialog()`），并接 `destroyed` 清引用。
+  `shiboken6.isValid(obj)` 检查（见 `example/shell.py` 的 `_live_settings_dialog()`），并接 `destroyed` 清引用。
   注意 `ShadDialog` 有关闭动画，`destroyed` 异步到达且槽内包装体可能仍报告 `isValid()`；若关闭后
   会立刻重建并保存新对话框，回调必须用打开代次（`_settings_dialog_generation`）判断自己是否为
   当前所有者，不能无条件清空 `self._settings_dialog`，也不能仅靠对象有效性判断。
-- **界面文字与语言**：`shadcn_pyside/i18n.py` 给 `setText` / `setTitle` / `addItem` / `__init__` 这类
+- **界面文字与语言**：`example/i18n.py` 给 `setText` / `setTitle` / `addItem` / `__init__` 这类
   函数打了补丁，设置文字时按「中文源串 → 译文」表替换。写新页面照旧写中文即可，不要自己写
   `tr()`；f-string 拼出来的文案不会被翻译，需要时用与 `.ts` 一致的整条源串。
-- 全部可用类：`import shadcn_pyside.bootstrap` 后 `dir(Shad)` 可列出全部已绑定名字（含 `*Type` 枚举）。
+- 全部可用类：`import shadcn.bootstrap` 后 `dir(Shad)` 可列出全部已绑定名字（含 `*Type` 枚举）。
   已确认**没有**绑定：`ShadFlowLayout`、`ShadMap*`、`ShadLua`。`ShadIcon` 已在 1.8.1 绑定；C++ 和 Python 示例里都不存在 `ShadAiChat` 类（AI 页使用普通库控件，客户端是示例层的 `AiChatClient`）。
 
 ## 5. 自检（每个页面都必须做）
@@ -152,7 +153,7 @@ API：
 用 `tools.win_bash`（Git Bash 风格路径，不是 PowerShell），命令写成一行用 `&&` / `;` 串联。
 
 - **整页截图**：`SHADCN_SHOT=shots/x.png SHADCN_SHOT_PAGES=<页面栈索引>` 后运行
-  `.venv/Scripts/python.exe -m shadcn_pyside`，会抓 `shots/x-<索引>.png`（1200x820 整窗）。
+  `.venv/Scripts/python.exe -m example`，会抓 `shots/x-<索引>.png`（1200x820 整窗）。
 - **单页多页批量**：自己写一个临时脚本，把页面塞进 `ShadWindow` 的 `ShadScrollArea` 后
   `setCurrentIndex` 切页，**每页至少等 700ms 再 `grab()`**（200ms 会抓到空白图），
   `page.widget().grab()` 拿整页高度。窗口用 `hide()` 保留引用，`close()` 会让进程中途退出。
@@ -183,10 +184,10 @@ v1.8.5 的实际生成统计、回归检查与 `std::function` 边界见 [`docs/
 
 ## 8. 参考实现
 
-- `pages/example.py`：页面基类 + 布局辅助（必读）
-- `pages/display/badge_page.py`：最简单的 3 区块页面
-- `pages/display/card_page.py`：卡片 + 表单字段 + 底部按钮 + 子布局
-- `pages/ai_chat_client.py`、`pages/ai_chat_page.py`：示例层 Qt Network + SSE 客户端，以及 AI 页的流式 Markdown、附件与图片查看器集成
+- `example/pages/example.py`：页面基类 + 布局辅助（必读）
+- `example/pages/display/badge_page.py`：最简单的 3 区块页面
+- `example/pages/display/card_page.py`：卡片 + 表单字段 + 底部按钮 + 子布局
+- `example/pages/ai_chat_client.py`、`example/pages/ai_chat_page.py`：示例层 Qt Network + SSE 客户端，以及 AI 页的流式 Markdown、附件与图片查看器集成
 
 ## 9. 示例页转写试验（非生产）
 

@@ -1,7 +1,7 @@
 [project]
-name = "shadcn-pyside"
-version = "0.1.0"
-description = "用 PySide6 + shiboken6 绑定把 ShadcnWidgetTools 转成 Python 桌面应用"
+name = "shadcn"
+version = "1.8.5"
+description = "ShadcnWidgetTools 的 PySide6 原生绑定与可复用控件"
 readme = "README.md"
 authors = [
     { name = "fdklgbh", email = "78003442+fdklgbh@users.noreply.github.com" }
@@ -10,9 +10,6 @@ requires-python = ">=3.12"
 dependencies = [
     "pyside6==6.10.1",
 ]
-
-[project.scripts]
-shadcn-pyside = "shadcn_pyside:main"
 
 [build-system]
 # 自带的 PEP 517 后端（build_backend.py）：打「平台专属 + 内含原生绑定」的 wheel，
@@ -24,4 +21,14 @@ backend-path = ["."]
 [dependency-groups]
 dev = [
     "shiboken6-generator==6.10.1",
+    "shadcn-example",
 ]
+
+[tool.uv.workspace]
+# example/ 是独立的工作区发行包，有自己的 pyproject.toml 和 example 命令。
+# 它只用于仓库内运行参考应用，不会被打进 shadcn 的 wheel/sdist。
+members = ["example"]
+
+[tool.uv.sources]
+# 把独立 example 工作区包装进根开发环境，供 `uv run example` 使用；它不是 shadcn 的运行时依赖。
+shadcn-example = { workspace = true }

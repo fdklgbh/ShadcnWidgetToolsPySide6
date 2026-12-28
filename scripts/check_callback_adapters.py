@@ -1,6 +1,6 @@
 """检查绑定层四个 std::function 适配器的行为、异常边界和生命周期。
 
-在仓库根目录运行（Windows、装有项目 .venv 与已编译的 shadcn_pyside）：
+在仓库根目录运行（Windows、装有项目 .venv 与已编译的 shadcn）：
     python scripts/check_callback_adapters.py
 
 脚本会创建真实 Qt 控件并点击日期预设 / toast 按钮，不访问网络。回调抛出的
@@ -15,7 +15,9 @@ import traceback
 import weakref
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
 
 import shiboken6
 from PySide6.QtCore import QCoreApplication, QDate, QEvent
@@ -23,9 +25,9 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
 app = QApplication(sys.argv[:1])
-from shadcn_pyside import app as app_module
-from shadcn_pyside import callbacks
-from shadcn_pyside.bootstrap import load
+from example import app as app_module
+from shadcn import callbacks
+from shadcn.bootstrap import load
 
 app_module._configure_application(app)
 S = load()
