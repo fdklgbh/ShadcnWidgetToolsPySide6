@@ -1,0 +1,4 @@
+[submodule "shadcnwidgettools"]
+	path = shadcnwidgettools
+	url = https://github.com/RainbowCandyX/ShadcnWidgetTools.git
+	branch = main

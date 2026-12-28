@@ -1,0 +1,27 @@
+[project]
+name = "shadcn-pyside"
+version = "0.1.0"
+description = "用 PySide6 + shiboken6 绑定把 ShadcnWidgetTools 转成 Python 桌面应用"
+readme = "README.md"
+authors = [
+    { name = "fdklgbh", email = "78003442+fdklgbh@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "pyside6==6.10.1",
+]
+
+[project.scripts]
+shadcn-pyside = "shadcn_pyside:main"
+
+[build-system]
+# 自带的 PEP 517 后端（build_backend.py）：打「平台专属 + 内含原生绑定」的 wheel，
+# 只用标准库，离线可用。开发期 uv run 走 build_editable（.pth 指回 src/）。
+requires = []
+build-backend = "build_backend"
+backend-path = ["."]
+
+[dependency-groups]
+dev = [
+    "shiboken6-generator==6.10.1",
+]

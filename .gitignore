@@ -1,0 +1,34 @@
+# 编译、安装与本地构建输出
+/build/
+/install/
+/dist/
+/Release/
+/Debug/
+/cmake-build-*/
+/out/
+
+# IDE 与本地配置
+/.idea/
+/.vs/
+/.vscode/
+CMakeUserPresets.json
+*.user
+
+# 编译产物（*.so / *.pdb 等）
+*.so
+*.pdb
+
+# Python 工程（uv / shiboken 绑定）
+.venv/
+shots/
+
+# 示例附件卡片运行时在启动目录生成的文本
+/ShadcnWidgetTools-readme.txt
+
+# shiboken 生成的绑定模块与库 DLL（由 bindings/pyside6/build.ps1 产出，不入库）
+src/shadcn_pyside/_native/
+
+# Python 字节码与扩展模块
+__pycache__/
+*.pyc
+*.pyd
