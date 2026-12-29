@@ -232,7 +232,7 @@ uv run python scripts/check_top_level_loading.py
 uv run python scripts/check_package_split.py
 ```
 
-发布自动化离线回归（临时目录固定样例：同步更新六个文件的八处版本字段且无部分写入；报告对新增未包装类明列缺口，计划遗漏、版本不一致等硬错误阻断发布）：
+发布自动化离线回归（临时目录固定样例：同步更新六个文件的八处版本字段且无部分写入；新版本或同版本缺 Release 才编译、Release 查询错误处理；报告对新增未包装类明列缺口，计划遗漏、版本不一致等硬错误阻断发布）：
 
 ```powershell
 uv run python scripts/check_release_automation.py
@@ -376,8 +376,8 @@ Nuitka onefile 成品位于 `dist/designer/shadcn-designer.exe`（约 30.5 MiB�
 
 ## 13. 每日上游检查、编译、测试与发布
 
-[每日上游发布工作流](.github/workflows/upstream-release.yml) 在每天 UTC 20:00（北京时间次日 04:00）读取子模块上游 `origin main` 的 CMake 版本，也可在 Actions 页面手动触发。**只有上游版本高于当前版本时才进入 Windows x64 构建**。版本相同但上游 main 有新提交时，只更新子模块 gitlink 并提交推送，不编译、不发布；子模块也无变化（或本地版本更高）时直接结束。新版本构建会同步 gitlink、三套包版本和锁文件，实际编译 C++ 库和 shiboken 绑定，依次运行七组回归，再生成库 wheel、内部验收用 Designer wheel 和便携 onefile。
+[每日上游发布工作流](.github/workflows/upstream-release.yml) 在每天 UTC 20:00（北京时间次日 04:00）读取子模块上游 `origin main` 的 CMake 版本，也可在 Actions 页面手动触发。**上游版本更高，或当前版本尚未发布 GitHub Release 时，会进入 Windows x64 构建**。同版本且已有 Release 时，上游 main 的新提交只更新子模块 gitlink 并提交推送，不重编已发布版本；无变化或本地版本更高才直接结束。发布前用内置令牌查询 `v<version>` Release：仅 HTTP 404 判为缺失，权限、服务、网络异常会失败而不会误判。新版本构建会同步 gitlink、三套包版本和锁文件，实际编译 C++ 库和 shiboken 绑定，依次运行七组回归，再生成库 wheel、内部验收用 Designer wheel 和便携 onefile。
 
 隔离自检通过后，在新建 venv 中安装本次构建的 wheel、再次验证并写出 Release 说明。**GitHub Release 的二进制附件只有库 wheel 和 `shadcn-designer.exe`；`shadcn_designer` wheel 仅用于内部验收，不发布；`release-info.md` 是 Release 正文，不再作为下载附件。** 报告从**实际安装**的包计算：Wheel 章节列已绑定/未绑定的全部上游导出类及原因（只核对类是否存在，不逐项保证方法、重载或信号）；Designer 章节列已进入控件盒的类及分组、未生成的类及原因，区分「明确不注册」与「上游新增已绑定但尚未制作预览包装」，不会把遗漏写成排除，也不会因新包装缺口误拦库发布。计划未绑定成功、清单不一致、版本不符或缺少库 wheel/exe 则拦发布。
 
-决策分支、版本同步与仅更新子模块的提交规则、门禁、首次启用与重跑边界见 [每日上游发布自动化指南](docs/release-automation.md)。build job 只读且仅在所有检查通过后上传交接文件；prepare 只推送同步提交，publish 才创建 Release。本地已做脚本单测与工作流静态检查；**尚未推送或实际触发 GitHub 云端工作流**。
+决策分支、版本同步与仅更新子模块的提交规则、门禁、首次启用与重跑边界见 [每日上游发布自动化指南](docs/release-automation.md)。build job 只读且仅在所有检查通过后上传交接文件；prepare 只推送同步提交，publish 才创建 Release。若一次运行在构建或发布前失败，且仓库版本已经同步但没有 Release，重新触发工作流会补做编译、测试与发布，无需只依赖失败运行的 Re-run。

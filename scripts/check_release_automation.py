@@ -85,10 +85,23 @@ def check_upstream_plan() -> None:
     assert (newer.mode, newer.build, newer.update_version, newer.update_submodule) == ("build-new-version", True, True, False)
     newer_same_sha = planner.plan_upstream_update("1.8.5", "1.8.6", pinned, pinned)
     assert newer_same_sha.build and newer_same_sha.update_version, "升版本即使 gitlink 未变也要同步版本并编译"
-    assert planner.plan_upstream_update("1.10.0", "1.9.9", pinned, updated).mode == "skip-local-newer"
-    same = planner.plan_upstream_update("1.8.5", "1.8.5", pinned, updated)
-    assert (same.mode, same.build, same.update_version, same.update_submodule) == ("update-submodule-only", False, False, True), "同版本上游新提交只能更新子模块"
-    up_to_date = planner.plan_upstream_update("1.8.5", "1.8.5", pinned, pinned)
+    local_newer = planner.plan_upstream_update("1.10.0", "1.9.9", pinned, updated, release_exists=False)
+    assert (local_newer.mode, local_newer.build) == ("skip-local-newer", False), "本地更高不因缺少 Release 自动发布"
+    try:
+        planner.plan_upstream_update("1.8.5", "1.8.5", pinned, pinned)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("同版本未核对 Release 不应静默跳过或重建")
+    # 同版本已经同步版本但尚未发布：无论子模块是否更新都要补构建。
+    missing_same = planner.plan_upstream_update("1.8.5", "1.8.5", pinned, pinned, release_exists=False)
+    assert (missing_same.mode, missing_same.build, missing_same.update_version, missing_same.update_submodule) == ("publish-missing-release", True, False, False)
+    missing_new_sha = planner.plan_upstream_update("1.8.5", "1.8.5", pinned, updated, release_exists=False)
+    assert (missing_new_sha.mode, missing_new_sha.build, missing_new_sha.update_version, missing_new_sha.update_submodule) == ("publish-missing-release", True, False, True)
+    # 已有 Release 才沿用“同版本新提交只更新子模块”。
+    same = planner.plan_upstream_update("1.8.5", "1.8.5", pinned, updated, release_exists=True)
+    assert (same.mode, same.build, same.update_version, same.update_submodule) == ("update-submodule-only", False, False, True), "已有 Release 时同版本上游新提交只更新子模块"
+    up_to_date = planner.plan_upstream_update("1.8.5", "1.8.5", pinned, pinned, release_exists=True)
     assert (up_to_date.mode, up_to_date.build, up_to_date.update_submodule) == ("up-to-date", False, False)
     for value in ("v1.9.0", "1.9.0-rc1", "1"):
         try:
@@ -100,11 +113,67 @@ def check_upstream_plan() -> None:
     with tempfile.TemporaryDirectory(prefix="release-plan-") as directory:
         base = Path(directory)
         output, summary = base / "output.txt", base / "summary.md"
-        assert planner.main(["--current", "1.8.5", "--upstream", "1.8.5", "--pinned-sha", pinned, "--upstream-sha", updated, "--github-output", str(output), "--summary", str(summary)]) == 0
+        common = ["--current", "1.8.5", "--upstream", "1.8.5", "--pinned-sha", pinned, "--upstream-sha", pinned, "--summary", str(summary), "--github-output", str(output)]
+        assert planner.main([*common, "--release-exists", "false"]) == 0
         values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
-        assert values["build"] == "false" and values["update_version"] == "false" and values["update_submodule"] == "true", values
-        assert "update-submodule-only" in summary.read_text(encoding="utf-8")
-    print("PASS upstream plan 新版本才编译、同版本只更新子模块、本地版本更高或无变化结束")
+        assert values["build"] == "true" and values["update_version"] == "false" and values["update_submodule"] == "false" and values["mode"] == "publish-missing-release", values
+        assert "当前版本 GitHub Release | 不存在" in summary.read_text(encoding="utf-8")
+        output.unlink()
+        summary.unlink()
+        assert planner.main([*common[:8], "--summary", str(summary), "--github-output", str(output), "--release-exists", "true"]) == 0
+        values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+        assert values["build"] == "false" and values["update_version"] == "false" and values["update_submodule"] == "false", values
+        assert "up-to-date" in summary.read_text(encoding="utf-8")
+    print("PASS upstream plan 新版本或同版本缺 Release 才编译；已有 Release 时只跟踪子模块，本地更高或无变化结束")
+
+
+def check_release_lookup() -> None:
+    import io
+    import json
+    import os
+    from unittest.mock import Mock
+    from urllib.error import HTTPError, URLError
+
+    import github_release_state as release_state
+
+    url = "https://api.github.com/repos/owner/repo/releases/tags/v1.8.6"
+    opener = Mock(return_value=io.BytesIO(json.dumps({"tag_name": "v1.8.6"}).encode()))
+    assert release_state.release_exists("owner/repo", "v1.8.6", "test-token", opener=opener, timeout=7) is True
+    request = opener.call_args.args[0]
+    assert request.full_url == url and request.get_header("Authorization") == "Bearer test-token", request.headers
+    assert opener.call_args.kwargs == {"timeout": 7}
+
+    def expect_failure(opener: Mock, message: str) -> None:
+        try:
+            release_state.release_exists("owner/repo", "v1.8.6", "test-token", opener=opener)
+        except release_state.GitHubReleaseError as exc:
+            assert message in str(exc), str(exc)
+        else:
+            raise AssertionError(f"查询异常应报错：{message}")
+
+    assert release_state.release_exists("owner/repo", "v1.8.6", "test-token", opener=Mock(side_effect=HTTPError(url, 404, "Not Found", {}, None))) is False
+    expect_failure(Mock(side_effect=HTTPError(url, 403, "Forbidden", {}, None)), "HTTP 403")
+    expect_failure(Mock(side_effect=HTTPError(url, 500, "Server Error", {}, None)), "HTTP 500")
+    expect_failure(Mock(side_effect=URLError("offline")), "offline")
+    expect_failure(Mock(return_value=io.BytesIO(json.dumps({"tag_name": "v0.0.0"}).encode())), "不一致")
+    try:
+        release_state.release_exists("owner/repo", "v1.8.6", "", opener=Mock())
+    except release_state.GitHubReleaseError:
+        pass
+    else:
+        raise AssertionError("缺少 token 应报错")
+
+    with tempfile.TemporaryDirectory(prefix="release-lookup-") as directory:
+        output = Path(directory) / "output.txt"
+        environment = {"GH_TOKEN": "test-token", "GITHUB_API_URL": "https://api.example.test"}
+        with patch.dict(os.environ, environment, clear=False), patch.object(release_state, "release_exists", return_value=False) as lookup:
+            assert release_state.main(["--repository", "owner/repo", "--tag", "v1.8.6", "--github-output", str(output)]) == 0
+            lookup.assert_called_once_with("owner/repo", "v1.8.6", "test-token", api_url="https://api.example.test")
+            assert output.read_text(encoding="utf-8") == "exists=false\n"
+        with patch.dict(os.environ, environment, clear=False), patch.object(release_state, "release_exists", side_effect=release_state.GitHubReleaseError("HTTP 500")):
+            assert release_state.main(["--repository", "owner/repo", "--tag", "v1.8.6", "--github-output", str(output)]) == 1
+            assert output.read_text(encoding="utf-8") == "exists=false\n", "查询失败不能写出缺失或存在的结果"
+    print("PASS GitHub Release 查询 404 才视为缺失，权限/服务/网络异常报错且不写 exists")
 
 
 def _coverage_fixture(root: Path) -> tuple[Path, Path]:
@@ -203,9 +272,10 @@ def check_fresh_build_script() -> None:
 def main() -> int:
     check_sync()
     check_upstream_plan()
+    check_release_lookup()
     check_coverage_gate()
     check_fresh_build_script()
-    print("SUMMARY 4 / 4 passed")
+    print("SUMMARY 5 / 5 passed")
     return 0
 
 

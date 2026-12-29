@@ -1,6 +1,6 @@
 name: Daily upstream release
 
-# 每天检查子模块上游 main：只有新的上游版本才编译发布；同版本仅跟踪上游子模块提交；无变化结束。
+# 每天检查子模块上游 main：新版本，或同版本尚无 GitHub Release 时编译发布；已发布才只跟踪上游子模块提交。
 on:
   schedule:
     # UTC 20:00（北京时间次日 04:00）。GitHub Actions 的 cron 使用 UTC。
@@ -79,6 +79,16 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "pinned_sha=$pinned" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check whether the current version has a published GitHub Release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          # 只有 HTTP 404 表示缺失；权限、服务或网络错误直接让 prepare 失败。
+          python scripts/github_release_state.py --repository "$GITHUB_REPOSITORY" --tag "v${current}" --github-output "$GITHUB_OUTPUT"
       - name: Decide build, submodule update, or stop
         id: decide
         shell: bash
@@ -86,11 +96,16 @@ jobs:
           UPSTREAM_VERSION: ${{ steps.upstream.outputs.version }}
           UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
           PINNED_SHA: ${{ steps.upstream.outputs.pinned_sha }}
+          RELEASE_EXISTS: ${{ steps.release.outputs.exists }}
         run: |
           set -euo pipefail
           current="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          if [[ "$RELEASE_EXISTS" != "true" && "$RELEASE_EXISTS" != "false" ]]; then
+            echo "::error::GitHub Release state was not resolved: $RELEASE_EXISTS"
+            exit 1
+          fi
           python scripts/plan_upstream_update.py --current "$current" --upstream "$UPSTREAM_VERSION" \
-            --pinned-sha "$PINNED_SHA" --upstream-sha "$UPSTREAM_SHA" \
+            --pinned-sha "$PINNED_SHA" --upstream-sha "$UPSTREAM_SHA" --release-exists "$RELEASE_EXISTS" \
             --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
           echo "version=$UPSTREAM_VERSION" >> "$GITHUB_OUTPUT"
       - name: Synchronize versions and gitlink, push release commit
@@ -124,7 +139,7 @@ jobs:
           git add -- "${changed[@]}"
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "chore: sync upstream v${VERSION}"
           git push origin "HEAD:${{ github.event.repository.default_branch }}"
-      - name: Update only submodule gitlink and push
+      - name: Update submodule gitlink without changing versions and push
         if: steps.decide.outputs.update_submodule == 'true'
         shell: bash
         env:

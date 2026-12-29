@@ -1,6 +1,6 @@
 # 每日检查上游、按需编译与 GitHub Release
 
-[上游发布工作流](../.github/workflows/upstream-release.yml) 每天检查子模块上游；**只有出现新的上游版本才编译和发布**。版本未变但子模块有新提交时，只更新子模块指针，不占用构建资源。编译、onefile 打包和真实安装验收沿用各自的现有脚本。
+[上游发布工作流](../.github/workflows/upstream-release.yml) 每天检查子模块上游；**出现新的上游版本，或当前版本尚无 GitHub Release 时，会编译和发布**。版本已同步且已有同名 Release 时，同版本上游新提交只更新子模块指针；无变化则结束。编译、onefile 打包和真实安装验收沿用各自的现有脚本。
 
 ## 1. 每天检查什么、各分支做什么
 
@@ -10,14 +10,18 @@
 
 `prepare` job 从子模块上游仓库的 `origin main` 获取最新提交 SHA 与该提交 `CMakeLists.txt` 的 `project(ShadcnFramework VERSION x.y.z …)`；`pyproject.toml` 的当前版本是已同步版本，gitlink 是当前固定的子模块提交。决策由纯 Python 脚本 [`plan_upstream_update.py`](../scripts/plan_upstream_update.py) 作出：
 
-| 上游版本与当前版本 | gitlink 状态 | 动作 | 编译？ |
-| --- | --- | --- | --- |
-| 上游更高 | 任意 | 更新子模块和全部版本字段，提交并推送，再编译发布 | 是 |
-| 相同 | 上游 main 的 SHA 与 gitlink 不同 | **只**更新子模块 gitlink 并提交推送 | 否 |
-| 相同 | SHA 也相同 | 没有变化，结束 | 否 |
-| 当前版本更高 | 任意 | 不降级、不改文件、不编译 | 否 |
+| 上游版本与当前版本 | 当前版本 `v<version>` Release | gitlink 状态 | 动作 | 编译？ |
+| --- | --- | --- | --- | --- |
+| 上游更高 | 不要求 | 任意 | 更新子模块和全部版本字段，提交并推送，再编译发布 | 是 |
+| 相同 | 不存在 | SHA 相同 | 版本已同步但未发布：按当前提交补做编译并发布 | 是 |
+| 相同 | 不存在 | SHA 不同 | 更新子模块到上游同版本提交并推送，再编译该提交并发布 | 是 |
+| 相同 | 已存在 | SHA 不同 | **只**更新子模块 gitlink 并提交推送，不重编已发布版本 | 否 |
+| 相同 | 已存在 | SHA 也相同 | 没有变化，结束 | 否 |
+| 当前版本更高 | 任意 | 任意 | 不降级、不改文件、不编译、不自动发布本地版本 | 否 |
 
-版本按点分数字逐段比较（如 `1.10.0 > 1.9.9`），必须为纯数字点分形式。决策只比较**当前仓库版本、上游版本、当前 gitlink、上游 main SHA**，不查询 Release。正常发布会在编译前先把仓库版本同步到上游版本，因此该版本只会编译一次；Release tag 为 `v<version>`，例如 `v1.8.6`。**同版本不再自动编译**。若一次已触发运行的编译或发布失败，可在该次运行页面使用 **Re-run failed jobs** 重跑下游任务；全新触发的一次运行若发现仓库版本已经同步、没有新版本，不会自动重编。
+版本按点分数字逐段比较（如 `1.10.0 > 1.9.9`），必须为纯数字点分形式。Release tag 为 `v<version>`，例如 `v1.8.6`。`prepare` 在决策前用工作流内置的 `GITHUB_TOKEN` 调 GitHub REST 的 `GET /repos/{owner}/{repo}/releases/tags/v<current>`，由 [`github_release_state.py`](../scripts/github_release_state.py) 查询当前版本是否已发布。**明确 HTTP 404 才视为不存在**；权限不足、限额、服务端错误、网络失败或响应异常都会令 `prepare` 失败，不把查询故障当作缺失而重编，也不当作已发布而跳过。上游更高或本地版本更高时，查询结果不改变动作。
+
+因此，已发布且版本未变的同版本新提交仍只跟踪子模块，不占用构建资源；但一次运行在编译或发布前失败、版本已同步却没有 Release 时，重新触发工作流（定时或手动）会判定 `publish-missing-release` 并补做编译、测试和发布，不再依赖该次失败运行的 **Re-run failed jobs**。Release 真正创建成功后，后续同版本运行才会回到只更新子模块或 `up-to-date`。
 
 ### 1.1 新版本：同步版本并生成发布提交
 
@@ -25,15 +29,21 @@
 - [`sync_upstream_version.py`](../scripts/sync_upstream_version.py) 在内存中校验并准备所有替换，缺字段或重复匹配即失败；随后 `uv lock`，校验 `git diff --name-only` 只能是白名单、`git diff --check` 通过。
 - 只有 `prepare` 持有 `contents: write`；用内置 `GITHUB_TOKEN` 以 `github-actions[bot]` 提交 `chore: sync upstream v<version>`，不强推。推送失败即结束；推送成功后即使后续构建失败，也不会把未验证产物发布出去。
 
-### 1.2 同版本：只跟进子模块新提交
+### 1.2 同版本但尚无 Release：补做编译与发布
+
+- sha 相同：不改版本、不额外提交，输出 `publish-missing-release`（`build=true`、`update_version=false`、`update_submodule=false`）。`prepare` 把当前提交当作编译提交，下游走完整的构建、七组回归、打包、隔离安装验收和发布。
+- sha 不同：先把子模块固定到上游 main 的同版本新提交，父仓库唯一改动是 `shadcnwidgettools` gitlink；提交 `chore: update upstream submodule v<version> (<短SHA>)` 并推送默认分支后，输出同一模式且 `update_submodule=true`。下游从该新提交编译，不修改版本字段。
+- 这个分支只在当前版本尚无已发布 Release 时触发；检查与构建之间若被外部抢先创建同名 Release，发布步骤仍会拒绝覆盖，不会静默重传。
+
+### 1.3 同版本且已有 Release：只跟进子模块新提交
 
 固定到上游 main 的 `UPSTREAM_SHA`，父仓库唯一的改动必须是 `shadcnwidgettools` gitlink。提交 `chore: update upstream submodule v<version> (<短SHA>)` 并推送默认分支；不改版本字段、不跑 Windows 构建、不创建 Release。若上游之后又升版本，新版本构建会包含当时 main 的提交并同时更新版本。
 
-### 1.3 没有更新：正常结束
+### 1.4 无变化：正常结束
 
-`prepare` 成功结束，输出 `build=false`、`update_version=false`、`update_submodule=false`；`build` 与 `publish` 均因条件不满足被跳过。
+仅当上游版本与当前相同、gitlink 与上游 main 相同且当前版本已有 GitHub Release 时，`prepare` 输出 `up-to-date` 与 `build=false`、`update_version=false`、`update_submodule=false`；`build` 与 `publish` 均被跳过。
 
-## 2. 只有新版本才执行的编译、测试与验收
+## 2. 新版本或缺 Release 时执行的编译、测试与验收
 
 `build` 固定 Windows x64、Python 3.12、uv 0.13.13、Qt 6.10.1（`win64_msvc2022_64` + `qtshadertools`）、Nuitka 4.4.4；权限仅 `contents: read`，checkout 上一步提交的准确 SHA 和递归子模块。
 
@@ -41,7 +51,7 @@
 
    | 脚本 | 验证内容 |
    | --- | --- |
-   | `check_release_automation.py` | 按版本与 gitlink 的更新决策、同步的原子性/幂等性/白名单、覆盖报告门禁（离线固定数据）、全新构建时类清单生成顺序及脚本编码 |
+   | `check_release_automation.py` | 按版本、gitlink 与 GitHub Release 状态决定编译或仅跟踪、Release 查询错误处理、同步的原子性/幂等性/白名单、覆盖报告门禁（离线固定数据）、全新构建时类清单生成顺序及脚本编码 |
    | `check_package_version.py` | 上游 CMake、三套元数据、`__version__`、锁文件、已安装版本一致 |
    | `check_top_level_loading.py` | 顶层导入不预载、原生项按需加载、真实 Qt 控件构造与回调 |
    | `check_generated_bindings.py` | 本次生成绑定暴露的 API/属性与固定检查 |
@@ -62,7 +72,7 @@ uv run --with nuitka==4.4.4 --with zstandard python scripts/build_designer_onefi
 uv run python scripts/check_designer_onefile.py
 ```
 
-`check_release_automation.py` 是离线单测，不访问 GitHub API，也不能替代 GitHub 上的首次实际运行。
+`check_release_automation.py` 是离线单测，用模拟响应覆盖 Release 查询的 404、权限/服务错误和网络失败，不访问 GitHub API，也不能替代 GitHub 上的实际运行。
 
 ## 3. Release 内容与实测覆盖报告
 
@@ -91,5 +101,5 @@ uv run python scripts/check_designer_onefile.py
 
 1. 提交并推送包含工作流、决策/同步/报告脚本与回归的改动到默认分支。
 2. 启用 Actions，确认工作流有 `contents: write`。bot 向默认分支推送可能需要允许该工作流或调整默认分支保护；无需把个人 PAT 存入仓库。
-3. 手动运行并检查 `prepare` 决策日志、`build` 的测试、artifact 内恰三个交接文件、Release 二进制附件与正文。没有新版本时看到 build/publish 被跳过是正常行为。
+3. 手动运行并检查 `prepare` 决策日志、`build` 的测试、artifact 内恰三个交接文件、Release 二进制附件与正文。没有新版本且当前版本已有 Release 时，build/publish 被跳过是正常行为；**若当前版本尚无 Release，`prepare` 应选择 `publish-missing-release`，不能再直接跳过**。
 4. 自动回归不等同于真实 Designer GUI 拖放验收、所有控件视觉验收，或一台完全没有 Python/Qt 的 Windows 机器验收；这些仍需人工抽查。
