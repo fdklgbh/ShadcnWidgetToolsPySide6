@@ -37,6 +37,10 @@ if (-not (Test-Path (Join-Path $QtDir "lib/cmake/Qt6/Qt6Config.cmake"))) {
 if (-not $InstallDir) { $InstallDir = Join-Path $root "install\pyside610" }
 if (-not $LibBuildDir) { $LibBuildDir = Join-Path $root "build\pyside610" }
 if (-not $BindBuildDir) { $BindBuildDir = Join-Path $root "build\pyside-binding" }
+# Native tools receive these paths as separate arguments; always pass absolute paths.
+$InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
+$LibBuildDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LibBuildDir)
+$BindBuildDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BindBuildDir)
 
 # ---- 1. locate MSVC toolchain ----
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -68,15 +72,9 @@ if ($pySideQt -ne $sdkQt) {
 }
 
 # ---- 3. build library + binding ----
-# 类名清单：默认扫描安装后的头文件，自动收录全部可绑定类（无需手工维护白名单）
+# 显式类名列表不依赖安装目录；auto 模式必须在库安装后再扫描生成头文件清单。
 $classesFile = Join-Path $InstallDir "classes.txt"
-if ($Classes -eq "auto") {
-    $headerDir = Join-Path $InstallDir "include"
-    & $pyExePath (Join-Path $root "scripts\gen_pyside_classlist.py") --header-dir $headerDir --out $classesFile
-    if ($LASTEXITCODE -ne 0) { throw "gen_pyside_classlist.py failed" }
-    $classesFlag = "-DSHADCN_PY_CLASSES_FILE=" + $classesFile
-}
-else {
+if ($Classes -ne "auto") {
     $classesFlag = "-DSHADCN_PY_CLASSES=" + $Classes
 }
 
@@ -89,6 +87,16 @@ $libSteps = @(
 )
 cmd /c ($libSteps -join " && ")
 if ($LASTEXITCODE -ne 0) { throw ("library build failed, cmd exit code " + $LASTEXITCODE) }
+
+# 类名清单：默认扫描刚安装好的头文件，自动收录全部可绑定类（无需手工维护白名单）
+if ($Classes -eq "auto") {
+    $headerDir = Join-Path $InstallDir "include"
+    Write-Host "Scanning installed headers into $classesFile"
+    # Pass each option with an attached value; this is unambiguous for both Windows PowerShell and pwsh.
+    & $pyExePath (Join-Path $root "scripts\gen_pyside_classlist.py") "--header-dir=$headerDir" "--out=$classesFile"
+    if ($LASTEXITCODE -ne 0) { throw "gen_pyside_classlist.py failed" }
+    $classesFlag = "-DSHADCN_PY_CLASSES_FILE=" + $classesFile
+}
 
 $bindConfigure = @(
     "call ""$vcvars"" >nul",

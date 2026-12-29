@@ -187,11 +187,25 @@ def check_coverage_gate() -> None:
     print("PASS 覆盖报告：新增未包装类明列且不误拦库；计划遗漏/版本不一致仍阻止发布")
 
 
+def check_fresh_build_script() -> None:
+    script = SCRIPTS.parent / "bindings/pyside6/build.ps1"
+    raw = script.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf"), "build.ps1 需保留 UTF-8 BOM，Windows PowerShell 5.1 才能正确解析中文注释后的赋值"
+    text = raw.decode("utf-8-sig")
+    library = text.index('cmd /c ($libSteps -join " && ")')
+    classlist = text.index('& $pyExePath (Join-Path $root "scripts\\gen_pyside_classlist.py")')
+    binding = text.index('cmd /c ($bindConfigure -join " && ")')
+    assert library < classlist < binding, "auto 类清单必须在 C++ 库安装后、绑定构建前生成"
+    assert '$classesFlag = "-DSHADCN_PY_CLASSES_FILE=" + $classesFile' in text
+    print("PASS build.ps1 先安装 C++ 库再生成类清单，最后构建绑定；保留 Windows PowerShell BOM")
+
+
 def main() -> int:
     check_sync()
     check_upstream_plan()
     check_coverage_gate()
-    print("SUMMARY 3 / 3 passed")
+    check_fresh_build_script()
+    print("SUMMARY 4 / 4 passed")
     return 0
 
 

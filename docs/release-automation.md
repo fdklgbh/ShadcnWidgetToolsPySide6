@@ -41,7 +41,7 @@
 
    | 脚本 | 验证内容 |
    | --- | --- |
-   | `check_release_automation.py` | 按版本与 gitlink 的更新决策、同步的原子性/幂等性/白名单、覆盖报告门禁（离线固定数据） |
+   | `check_release_automation.py` | 按版本与 gitlink 的更新决策、同步的原子性/幂等性/白名单、覆盖报告门禁（离线固定数据）、全新构建时类清单生成顺序及脚本编码 |
    | `check_package_version.py` | 上游 CMake、三套元数据、`__version__`、锁文件、已安装版本一致 |
    | `check_top_level_loading.py` | 顶层导入不预载、原生项按需加载、真实 Qt 控件构造与回调 |
    | `check_generated_bindings.py` | 本次生成绑定暴露的 API/属性与固定检查 |
