@@ -22,13 +22,14 @@ backend-path = ["."]
 dev = [
     "shiboken6-generator==6.10.1",
     "shadcn-example",
+    "shadcn-designer",
 ]
 
 [tool.uv.workspace]
-# example/ 是独立的工作区发行包，有自己的 pyproject.toml 和 example 命令。
-# 它只用于仓库内运行参考应用，不会被打进 shadcn 的 wheel/sdist。
-members = ["example"]
+# example/ 与 designer/ 是独立工作区发行包；它们不会被打进 shadcn 的 wheel/sdist。
+members = ["example", "designer"]
 
 [tool.uv.sources]
 # 把独立 example 工作区包装进根开发环境，供 `uv run example` 使用；它不是 shadcn 的运行时依赖。
 shadcn-example = { workspace = true }
+shadcn-designer = { workspace = true }

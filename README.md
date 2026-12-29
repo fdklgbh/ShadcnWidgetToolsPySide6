@@ -1,6 +1,6 @@
 # Shadcn Widgets · PySide6 绑定与参考示例
 
-用 [uv](https://docs.astral.sh/uv/) 管理的 PySide6 工程。界面上的每一个控件，都是**本项目自己的 C++ 控件库 ShadcnWidgetTools** 通过 shiboken6 绑定驱动的 —— 也就是说，这个工程是「把 ShadcnWidgetTools 转成 PySide6 项目」的参考实现。可复用库在 `src/shadcn/`，参考示例应用单独放在 `example/`，两者不混在同一个包；上游 C++ 源码位于 `shadcnwidgettools/` Git 子模块。
+用 [uv](https://docs.astral.sh/uv/) 管理的 PySide6 工程。界面上的每一个控件，都是**本项目自己的 C++ 控件库 ShadcnWidgetTools** 通过 shiboken6 绑定驱动的 —— 也就是说，这个工程是「把 ShadcnWidgetTools 转成 PySide6 项目」的参考实现。可复用库在 `src/shadcn/`，参考示例应用单独放在 `example/`，两者不混在同一个包；另有可选的 Qt Widgets Designer 插件工作区包 `designer/`（不进入 `shadcn` wheel，见第 12 节）。上游 C++ 源码位于 `shadcnwidgettools/` Git 子模块。
 
 `example/` 以 C++ 示例 `ShadcnWidgetToolsExample` 为蓝本，用 Python 重写了同一套主窗口、侧栏、面包屑、设置对话框，以及 109 个演示页（含 AI 助手；C++ 另有默认关闭的可选 Lua、Map 页，不在此列）。**原生组件库和 shiboken 绑定已用脚本从上游 v1.8.5 重建并打包；示例页仍以 v1.8.1 为基线**，两者不要混为一谈。
 
@@ -34,6 +34,7 @@
 | 页面数 | 109（开始 4 + 按钮与操作 9 + 数据录入 26 + 数据展示 38 + 反馈 10 + 浮层与窗口 11 + 导航与布局 11） |
 | 与当前 C++ 示例的差异 | v1.8.2–v1.8.5 对 42 个示例页的改动尚未搬到 Python；组件新 API 已随绑定可用。Lua/Map 未移植；其余细节见第 8 节 |
 | 发行内容 | `shadcn` wheel 只含可复用库与原生绑定；`example/` 的窗口、页面和译文表**不进入 wheel** |
+| 可选 Designer 插件 | 独立工作区包 `shadcn-designer` 1.8.5，向 Qt Widgets Designer 窗口部件盒注册 116 个可预览控件（7 组），另 34 个类明确排除；见 [Designer 插件指南](docs/designer.md) |
 
 「AI 助手」页通过 Qt Network 向所选服务商发出真实请求，支持 OpenAI 兼容格式、Claude 和 DeepSeek 的 SSE 流式回复。三个服务商的地址、模型、推理强度和 Key 分别保存在页面内存中，Key 不会写入磁盘；也可以在启动前分别用 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY` 环境变量提供。
 
@@ -88,6 +89,7 @@ v1.8.5 的重建结果、11 组新 API 与 4 组回调适配回归、接口用�
 ```powershell
 uv sync          # 创建/同步 .venv：按 uv.lock 安装库、开发依赖和独立示例包
 uv run example   # 启动独立示例应用
+uv run shadcn-designer   # 可选：启动带 shadcn 控件的 Qt Widgets Designer
 ```
 
 仓库根目录的 `example/` 是独立的工作区发行包 `shadcn-example`，有自己的 `example/pyproject.toml`、版本和 `example` 控制台入口（定义在 `example/pyproject.toml`，目标 `example:main`）。它不是 `shadcn` 的子包，也不进 `shadcn` 的 wheel/sdist。`uv sync` 把它作为根工程的 dev 依赖装进开发环境，之后在仓库根目录运行 `uv run example` 即可启动；`uv run python -m example` 仍可用。`shadcn` 库自身没有控制台入口，也不存在 `python -m shadcn`。普通安装 `shadcn` 库不会带上示例；`shadcn` 库运行时只依赖 `pyside6==6.10.1`，`shiboken6-generator` 只在重新生成绑定时才需要。
@@ -133,7 +135,7 @@ uv run example
 
 ```
 ShadcnWidgetTools/
-├─ pyproject.toml                 # uv 根工程（shadcn 库 + workspace；dev 组另有 shadcn-example）
+├─ pyproject.toml                 # uv 根工程（shadcn 库 + workspace；dev 组另有 shadcn-example、shadcn-designer）
 ├─ build_backend.py               # 自带的 PEP 517 后端：只打 shadcn 库与原生绑定（第 11 节）
 ├─ PORTING.md                     # 从 C++ 移植页面时必须遵守的约定（写页面前先读）
 ├─ README.md
@@ -161,8 +163,12 @@ ShadcnWidgetTools/
 │     ├─ ai_chat_client.py        # AI 助手的示例层客户端（Qt Network + SSE，非库绑定）
 │     └─ actions/ forms/ display/ feedback/ overlays/ navigation/   # 各分类的演示页
 ├─ bindings/pyside6/              # shiboken6 工程、回调桥接与 Windows 构建脚本 build.ps1
-├─ scripts/                       # 生成类表/typesystem/译文、回归检查与迁移试验
-├─ docs/                          # 绑定重建记录、迁移试验、截图
+├─ designer/                      # 可选独立工作区发行包 shadcn-designer（不在 shadcn wheel 中）
+│  ├─ pyproject.toml              # 自己的 [project.scripts] shadcn-designer = "shadcn_designer:main"
+│  ├─ build_backend.py            # 插件自己的纯 Python wheel / editable / sdist 后端
+│  └─ shadcn_designer/            # launcher、wrappers（同名原生子类与中文预览）、registry（116 个注册项）和 plugins/
+├─ scripts/                       # 生成类表/typesystem/译文、回归检查；build_designer_onefile.py 打单文件 Designer，designer_onefile_entry.py 是入口
+├─ docs/                          # 绑定重建记录、迁移试验、截图、Designer 指南及真实保存的示例 docs/examples/designer-nested.ui
 └─ shadcnwidgettools/             # Git 子模块：上游 C++ 控件库、示例与第三方依赖
 ```
 
@@ -219,10 +225,22 @@ uv run python scripts/check_package_version.py
 uv run python scripts/check_top_level_loading.py
 ```
 
-发行包边界回归（库源码树、已安装元数据、wheel/sdist 清单：只含 5 个库模块与原生绑定，不含示例页面、窗口、译文表或控制台入口）：
+发行包边界回归（`shadcn` / `shadcn-example` / `shadcn-designer` 三个包的源码树、元数据与 wheel/sdist 清单：库 wheel 只含 5 个库模块与原生绑定，不含示例、Designer 插件、页面或译文；示例与插件各自独立，插件 wheel 从 zip 实际导入验证）：
 
 ```powershell
 uv run python scripts/check_package_split.py
+```
+
+Designer 插件的无窗口集成回归（真实 Qt/`uic.exe`：116 个包装类与注册接口、所有控件生成 `.ui` 后编译与实例化、StackedWidget/ScrollArea 的运行时子控件、真实 Designer 保存的嵌套示例）：
+
+```powershell
+uv run python scripts/check_designer_integration.py
+```
+
+单文件 Designer 成品的隔离冒烟（成品不存在时失败；校验 PE x64 GUI、清空宿主 Python 搜索路径后随包 PySide6/原生控件可加载并注册 116 个插件，退出后解包目录已清理）：
+
+```powershell
+uv run python scripts/check_designer_onefile.py
 ```
 
 ## 7. 常见问题
@@ -318,3 +336,33 @@ wheel 标签是 `cp312-cp312-win_amd64`、`Root-Is-Purelib: false`：它含二�
 - 开发期 `uv run` 走 `build_editable`（一个 `.pth` 指回 `src/`），行为与以前一致。
 
 **目前只出 Windows x64 + CPython 3.12 的轮子。** 其它平台要重打：后端的平台标签已按 `sys.platform` 自动算（macOS 是 `macosx_11_0_<arch>`、Linux 用 `sysconfig.get_platform()` → `manylinux`），但 `NATIVE_FILES` 现在写死三个 Windows 文件（主 `.pyd`、`_shadcn_callbacks.pyd`、`.dll`），Linux/macOS 要在对应平台编译绑定与回调扩展，把后缀及打包清单扩成 `.so` / `.dylib`；顺带还要处理 macOS 的 `@rpath`、Linux 的 Qt 插件与 `libstdc++` 依赖。
+
+## 12. 可选：Qt Widgets Designer 插件
+
+`designer/` 是独立的纯 Python 工作区包 `shadcn-designer`，把 116 个可安全默认构造的真实控件子类注册到 PySide6 自带的 Qt Widgets Designer「窗口部件盒」，按输入与选择、按钮与操作、数据展示等 7 组展示。116 个是**可拖放控件**的数量，不是 150 个绑定类型全部；34 个非 QWidget、抽象类、对话框、浮层或需要宿主的类明确排除，原因在 [Designer 插件指南](docs/designer.md)。
+
+```powershell
+uv sync
+uv run shadcn-designer                              # 空白 Designer 窗体
+uv run shadcn-designer docs/examples/designer-nested.ui   # 真实 Designer 保存的嵌套示例
+```
+
+如果系统临时目录不可写，启动器会自动改用可写的应用缓存或源码工作区的 `build/shadcn-designer-temp/`；也可用环境变量 `SHADCN_DESIGNER_TEMP` 显式指定。
+
+包装类保持原生继承并继承真实 `Q_PROPERTY`，构造时提供中文预览（文本、占位提示和少量示例模型）；Designer 保存的 `.ui` 经 `uic` 生成后仍通过同一包装类还原默认预览。动态预览内容不是 Designer 的持久数据模型：需要产品数据时请直接使用 `shadcn` 原生控件或运行时代码显式设置。实测可作为容器的只有 `ShadCard`、`ShadScrollArea`（内容控件 `scrollAreaWidgetContents`）、`ShadResizable`（QSplitter panes）和 `ShadStackedWidget`（预置空白 `page`）；其余复合控件的业务行为用原生 API。插件不随 `shadcn` wheel 安装，生成代码若导入 `shadcn_designer.wrappers`，运行环境也需要这个独立包。
+
+独立构建与验证：
+
+```powershell
+uv build --package shadcn-designer --wheel --out-dir dist/pywheel
+uv run python scripts/check_designer_integration.py
+uv run python scripts/check_package_split.py
+
+# Windows x64 单文件 exe：Nuitka/zstandard 通过 --with 临时安装，不写入项目依赖
+uv run --with nuitka==4.4.4 --with zstandard python scripts/build_designer_onefile.py
+uv run python scripts/check_designer_onefile.py
+```
+
+Nuitka onefile 成品位于 `dist/designer/shadcn-designer.exe`（约 30.5 MiB，Git 忽略）：Nuitka 只编译小型启动器，exe 内嵌的是最小 CPython + Qt Widgets/PySide6/原生绑定便携运行时，不依赖本机 `.venv`、`uv` 或源码目录。构建脚本会先验证便携运行时能导入 116 个控件的注册表；打包细节、临时目录要求与本机实测验收入口见 [Designer 插件指南](docs/designer.md) 第 6.2 节。
+
+真实 Designer GUI 拖放的验收证据、边界及打包清单见 [Designer 插件指南](docs/designer.md)；其中自动化回归覆盖 116 个包装类/注册接口与真实 `uic.exe` 运行时，真实 GUI 的嵌套结果固化为 [designer-nested.ui](docs/examples/designer-nested.ui)。

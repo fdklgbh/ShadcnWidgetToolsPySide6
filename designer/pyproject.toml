@@ -1,0 +1,22 @@
+[project]
+name = "shadcn-designer"
+version = "1.8.5"
+description = "ShadcnWidgetTools 的 Qt Widgets Designer 自定义控件插件"
+requires-python = ">=3.12"
+dependencies = [
+    "shadcn",
+    "pyside6==6.10.1",
+]
+
+[project.scripts]
+# 在仓库根目录运行 `uv run shadcn-designer`；插件不属于 shadcn 库发行包。
+shadcn-designer = "shadcn_designer:main"
+
+[tool.uv.sources]
+shadcn = { workspace = true }
+
+[build-system]
+# 纯 Python 工作区包：editable 指向 designer/，wheel 只收集本包。
+requires = []
+build-backend = "build_backend"
+backend-path = ["."]

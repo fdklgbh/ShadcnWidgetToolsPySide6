@@ -1,11 +1,13 @@
-"""验证 shadcn 发行包与 example 参考示例已经分离。
+"""验证 shadcn 库、example 示例和 shadcn-designer 插件是三个独立发行包。
 
 在仓库根目录运行（只需标准库；wheel 测试会读取本机已有原生产物）：
     .venv/Scripts/python.exe scripts/check_package_split.py
 
 检查库源码树、已安装元数据、wheel 清单和 sdist 清单：shadcn 发行包只含
-可复用库及原生绑定；example 是独立的工作区发行包 shadcn-example，自带
-example 控制台入口和纯 Python 构建后端，也不带 shadcn 的原生绑定。
+可复用库及原生绑定；example 是独立工作区包 shadcn-example，自带 example
+控制台入口和纯 Python 构建后端；designer 是可选工作区包 shadcn-designer，
+自带 shadcn-designer 入口，wheel 的模块顶层必须是 shadcn_designer/，不含
+示例、页面数据或原生绑定，且 RECORD 的哈希和大小必须一致。
 """
 from __future__ import annotations
 
@@ -13,6 +15,7 @@ import ast
 import base64
 import hashlib
 import importlib.util
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -27,6 +30,11 @@ import build_backend as backend
 
 LIBRARY_MODULES = {"__init__.py", "bootstrap.py", "callbacks.py", "flow_layout.py", "navigation.py"}
 SAMPLE_ONLY = ("pages", "data", "app.py", "shell.py", "i18n.py", "__main__.py")
+DESIGNER_SOURCES = frozenset({
+    "shadcn_designer/__init__.py", "shadcn_designer/__main__.py", "shadcn_designer/launcher.py",
+    "shadcn_designer/registry.py", "shadcn_designer/wrappers.py",
+    "shadcn_designer/plugins/register_shadcn_widgets.py",
+})
 RESULTS: list[str] = []
 
 
@@ -50,14 +58,18 @@ def check_tree():
         assert (ROOT / "example" / rel).is_file(), f"缺少独立示例文件: example/{rel}"
     for rel in ("pyproject.toml", "build_backend.py"):
         assert (ROOT / "example" / rel).is_file(), f"缺少独立工作区示例文件: example/{rel}"
-    RESULTS.append("PASS library tree has 5 modules; example/ is outside package/source import graph")
+    actual_designer = {p.relative_to(ROOT / "designer").as_posix() for p in (ROOT / "designer").rglob("*.py") if "__pycache__" not in p.parts}
+    assert actual_designer == DESIGNER_SOURCES | {"build_backend.py"}, (sorted(actual_designer), sorted(DESIGNER_SOURCES))
+    for rel in ("pyproject.toml", "build_backend.py"):
+        assert (ROOT / "designer" / rel).is_file(), f"缺少独立 Designer 工作区文件: designer/{rel}"
+    RESULTS.append("PASS library tree has 5 modules; example/ and designer/ are separate workspace sources")
 
 
 def check_installed_metadata():
     dist = distribution("shadcn")
     console = [ep.name for ep in dist.entry_points if ep.group == "console_scripts"]
     assert console == [], f"shadcn 安装元数据仍有控制台入口: {console}"
-    assert not any(req.lower().startswith("shadcn-example") for req in dist.requires or []), dist.requires
+    assert not any(req.lower().startswith(("shadcn-example", "shadcn-designer")) for req in dist.requires or []), dist.requires
     assert dist.version == backend._version()
     RESULTS.append("PASS installed shadcn metadata has no console entry point")
 
@@ -86,13 +98,13 @@ def check_wheel():
             assert pyfiles == LIBRARY_MODULES, sorted(pyfiles)
             for name in backend.NATIVE_FILES:
                 assert f"shadcn/_native/{name}" in names, name
-            forbidden = [n for n in names if "example" in n.lower() or "translations" in n or n.endswith("entry_points.txt") or n.startswith("shadcn/pages/") or n.startswith("shadcn/data/")]
+            forbidden = [n for n in names if "example" in n.lower() or "designer" in n.lower() or "translations" in n or n.endswith("entry_points.txt") or n.startswith("shadcn/pages/") or n.startswith("shadcn/data/")]
             assert forbidden == [], forbidden
             info = next(n.split("/")[0] for n in names if n.endswith(".dist-info/METADATA"))
             assert _mem_name(zf, f"{info}/entry_points.txt") is None
             assert "Name: shadcn" in zf.read(f"{info}/METADATA").decode("utf-8")
             _verify_record(zf, f"{info}/RECORD")
-    RESULTS.append("PASS wheel has only 5 library modules + 3 native files; no example/translations/entry point; RECORD verified")
+    RESULTS.append("PASS shadcn wheel has only 5 library modules + 3 native files; no example/designer/translations/entry point; RECORD verified")
 
 
 def _mem_name(zf: zipfile.ZipFile, name: str):
@@ -110,9 +122,9 @@ def check_sdist():
     prefix = f"shadcn-{backend._version()}/"
     assert all(n.startswith(prefix) for n in names)
     assert {n.removeprefix(prefix + "src/shadcn/") for n in names if n.startswith(prefix + "src/shadcn/") and n.endswith(".py")} == LIBRARY_MODULES
-    forbidden = [n for n in names if "example" in n or "translations" in n or "shadcn/pages" in n]
+    forbidden = [n for n in names if "example" in n or "designer" in n or "translations" in n or "shadcn/pages" in n]
     assert forbidden == [], forbidden
-    RESULTS.append("PASS sdist contains library sources only; no example/pages/translations")
+    RESULTS.append("PASS shadcn sdist contains library sources only; no example/designer/pages/translations")
 
 
 def check_example_workspace():
@@ -146,9 +158,66 @@ def check_example_workspace():
     RESULTS.append("PASS example is separate shadcn-example distribution with own example entry and pure-Python wheel")
 
 
+def check_designer_workspace():
+    dist = distribution("shadcn-designer")
+    points = [(ep.name, ep.value) for ep in dist.entry_points if ep.group == "console_scripts"]
+    assert points == [("shadcn-designer", "shadcn_designer:main")], f"designer 安装元数据入口不对: {points}"
+    assert dist.version == backend._version()
+    requires = {req.split(" ")[0].split(";")[0].lower().split("==")[0] for req in dist.requires or []}
+    assert requires == {"shadcn", "pyside6"}, dist.requires
+    spec = importlib.util.spec_from_file_location("shadcn_designer_backend", ROOT / "designer" / "build_backend.py")
+    assert spec is not None and spec.loader is not None
+    plugin_backend = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(plugin_backend)
+    with tempfile.TemporaryDirectory(prefix="shadcn-designer-wheel-") as temp:
+        filename = plugin_backend.build_wheel(temp)
+        assert filename == f"shadcn_designer-{backend._version()}-py3-none-any.whl", filename
+        wheel_path = Path(temp) / filename
+        with zipfile.ZipFile(wheel_path) as zf:
+            names = set(zf.namelist())
+            info = next(n.split("/")[0] for n in names if n.endswith(".dist-info/METADATA"))
+            payload = {n for n in names if not n.startswith(info + "/")}
+            assert payload == DESIGNER_SOURCES, (sorted(payload), sorted(DESIGNER_SOURCES))
+            assert not any(n.endswith((".so", ".pyd", ".dll")) for n in payload), "designer wheel 应为纯 Python"
+            assert zf.read(f"{info}/entry_points.txt").decode("utf-8") == "[console_scripts]\nshadcn-designer = shadcn_designer:main\n"
+            metadata = zf.read(f"{info}/METADATA").decode("utf-8")
+            assert "Name: shadcn-designer\n" in metadata and "Version: 1.8.5\n" in metadata
+            assert "Requires-Dist: shadcn\n" in metadata and "Requires-Dist: pyside6==6.10.1\n" in metadata, metadata
+            assert "Root-Is-Purelib: true\n" in zf.read(f"{info}/WHEEL").decode("utf-8")
+            _verify_record(zf, f"{info}/RECORD")
+        # Import from the wheel itself, not the editable checkout. This catches a
+        # duplicated shadcn_designer/shadcn_designer package prefix that still
+        # passes a filename-only check.
+        probe = (
+            "import sys; sys.path.insert(0, r'" + str(wheel_path) + "'); "
+            "import shadcn_designer; from shadcn_designer import registry, wrappers; "
+            "assert 'shadcn_designer/__init__.py' in shadcn_designer.__file__.replace(chr(92), '/'); "
+            "assert len(registry.WIDGET_SPECS) == 116; "
+            "assert str(wrappers.__file__).replace(chr(92), '/').endswith('shadcn_designer/wrappers.py'); "
+            "print('DESIGNER_WHEEL_IMPORT_OK')"
+        )
+        result = subprocess.run([sys.executable, "-c", probe], cwd=temp, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        assert result.returncode == 0 and "DESIGNER_WHEEL_IMPORT_OK" in result.stdout, (result.returncode, result.stdout, result.stderr)
+    with tempfile.TemporaryDirectory(prefix="shadcn-designer-editable-") as temp:
+        filename = plugin_backend.build_editable(temp)
+        with zipfile.ZipFile(Path(temp) / filename) as zf:
+            names = set(zf.namelist())
+            info = next(n.split("/")[0] for n in names if n.endswith(".dist-info/METADATA"))
+            assert zf.read("shadcn_designer_editable.pth").decode("utf-8").strip() == (ROOT / "designer").as_posix()
+            assert zf.read(f"{info}/entry_points.txt").decode("utf-8") == "[console_scripts]\nshadcn-designer = shadcn_designer:main\n"
+            _verify_record(zf, f"{info}/RECORD")
+    with tempfile.TemporaryDirectory(prefix="shadcn-designer-sdist-") as temp:
+        filename = plugin_backend.build_sdist(temp)
+        with tarfile.open(Path(temp) / filename) as tf:
+            names = set(tf.getnames())
+        prefix = f"shadcn_designer-{backend._version()}/"
+        assert names == {prefix + rel for rel in ({"pyproject.toml", "build_backend.py"} | DESIGNER_SOURCES)}, sorted(names)
+    RESULTS.append("PASS designer is separate shadcn-designer distribution; wheel imports as shadcn_designer from zip, purelib RECORD/entry/deps verified; editable and sdist layouts verified")
+
+
 def main() -> int:
     failures = []
-    for name, fn in (("library tree", check_tree), ("installed metadata", check_installed_metadata), ("wheel", check_wheel), ("sdist", check_sdist), ("example workspace", check_example_workspace)):
+    for name, fn in (("library tree", check_tree), ("installed metadata", check_installed_metadata), ("wheel", check_wheel), ("sdist", check_sdist), ("example workspace", check_example_workspace), ("designer workspace", check_designer_workspace)):
         try:
             fn()
         except Exception as exc:

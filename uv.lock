@@ -5,6 +5,7 @@ requires-python = ">=3.12"
 [manifest]
 members = [
     "shadcn",
+    "shadcn-designer",
     "shadcn-example",
 ]
 
@@ -66,6 +67,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "shadcn-designer" },
     { name = "shadcn-example" },
     { name = "shiboken6-generator" },
 ]
@@ -75,8 +77,24 @@ requires-dist = [{ name = "pyside6", specifier = "==6.10.1" }]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "shadcn-designer", editable = "designer" },
     { name = "shadcn-example", editable = "example" },
     { name = "shiboken6-generator", specifier = "==6.10.1" },
+]
+
+[[package]]
+name = "shadcn-designer"
+version = "1.8.5"
+source = { editable = "designer" }
+dependencies = [
+    { name = "pyside6" },
+    { name = "shadcn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pyside6", specifier = "==6.10.1" },
+    { name = "shadcn", editable = "." },
 ]
 
 [[package]]

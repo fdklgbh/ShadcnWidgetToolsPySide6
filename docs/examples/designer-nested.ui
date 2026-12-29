@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>StackedForm</class>
+ <widget class="QWidget" name="StackedForm">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>640</width>
+    <height>480</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>StackedForm</string>
+  </property>
+  <widget class="ShadStackedWidget" name="shadStackedWidget">
+   <property name="geometry">
+    <rect>
+     <x>80</x>
+     <y>100</y>
+     <width>360</width>
+     <height>240</height>
+    </rect>
+   </property>
+   <widget class="QWidget" name="page">
+    <widget class="ShadButton" name="shadButton">
+     <property name="geometry">
+      <rect>
+       <x>80</x>
+       <y>80</y>
+       <width>88</width>
+       <height>42</height>
+      </rect>
+     </property>
+    </widget>
+   </widget>
+  </widget>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>ShadButton</class>
+   <extends>QPushButton</extends>
+   <header>shadcn_designer.wrappers</header>
+  </customwidget>
+  <customwidget>
+   <class>ShadStackedWidget</class>
+   <extends>QStackedWidget</extends>
+   <header>shadcn_designer.wrappers</header>
+   <container>1</container>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>
