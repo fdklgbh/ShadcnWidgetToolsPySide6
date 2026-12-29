@@ -59,6 +59,8 @@
    | `check_designer_integration.py` | 当前注册目录与包装类可构造、真实 `uic.exe` 编译并实例化全部包装 |
    | `check_package_split.py` | 库、示例、Designer 三包的包边界与 wheel/sdist 清单 |
 
+   构建脚本把 C++ 库与绑定的配置/编译分别写成构建目录内的 ASCII `.cmd`，由 PowerShell 调用。每份批处理先 `call vcvars64.bat`、前置 Ninja，再显式传 `-DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.exe`，逐步检查 `errorlevel`；不依赖 `pwsh` 对整条带引号命令的转义，也不会在 runner 同时装有 MinGW 时把 Qt MSVC 库交给 GCC 编译和 MinGW ld 链接。脚本保留 UTF-8 BOM（Windows PowerShell 5.1 解析中文注释所需）。
+
 2. 生成公开的库 wheel 和内部验收用 Designer wheel。后者只供下面的隔离安装/覆盖报告使用，**不进入上传 artifact，也不是 GitHub Release 附件**。
 3. 由 [`build_designer_onefile.py`](../scripts/build_designer_onefile.py) 生成便携 `shadcn-designer.exe`，然后用 `check_designer_onefile.py` 校验 x64 GUI PE，在隔离宿主环境路径的运行中加载随包 PySide6/原生绑定、注册全部当前包装类，并确认退出后清理解包目录。
 4. 新建 `build/release-venv`，安装 `pyside6==6.10.1`、刚生成的库 wheel 和内部验收用 Designer wheel；用该环境的 Python 重跑顶层加载检查并生成报告。报告生成器核对导入路径位于该 venv、元数据版本一致，避免以源码目录导入冒充安装验收。

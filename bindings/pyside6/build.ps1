@@ -78,14 +78,26 @@ if ($Classes -ne "auto") {
     $classesFlag = "-DSHADCN_PY_CLASSES=" + $Classes
 }
 
-$libSteps = @(
-    "call ""$vcvars"" >nul",
-    "set PATH=$ninjaDir;%PATH%",
-    "cmake -S ""$cppSource"" -B ""$LibBuildDir"" -G Ninja -DCMAKE_BUILD_TYPE=$BuildType -DQT_SDK_DIR=$QtDir -DSHADCN_BUILD_EXAMPLE=OFF -DSHADCN_INSTALL=ON -DCMAKE_INSTALL_PREFIX=""$InstallDir""",
-    "cmake --build ""$LibBuildDir"" --parallel",
-    "cmake --install ""$LibBuildDir"""
-)
-cmd /c ($libSteps -join " && ")
+# 在 .cmd 文件中加载 MSVC 环境并调用 CMake。不能用 pwsh7 的 `cmd /c` 拼接整条带引号的命令行：
+# 参数重新转义后可能在 GitHub runner 上丢失 vcvars 环境，使 CMake 选中 MinGW 编译器去链接 MSVC Qt。
+# 显式指定 cl.exe；编译器不在 vcvars 环境中时，cmake 配置阶段就失败，不会等到链接才失败。
+New-Item -ItemType Directory -Force -Path $LibBuildDir | Out-Null
+$libBatch = Join-Path $LibBuildDir "run-shadcn-library-build.cmd"
+$libBatchText = @'
+@echo off
+call "__VCVARS__" >nul
+if errorlevel 1 exit /b %errorlevel%
+set "PATH=__NINJA__;%PATH%"
+cmake -S "__SOURCE__" -B "__LIB_BUILD__" -G Ninja -DCMAKE_BUILD_TYPE=__BUILD_TYPE__ -DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.exe -DQT_SDK_DIR="__QT_DIR__" -DSHADCN_BUILD_EXAMPLE=OFF -DSHADCN_INSTALL=ON -DCMAKE_INSTALL_PREFIX="__INSTALL__"
+if errorlevel 1 exit /b %errorlevel%
+cmake --build "__LIB_BUILD__" --parallel
+if errorlevel 1 exit /b %errorlevel%
+cmake --install "__LIB_BUILD__"
+exit /b %errorlevel%
+'@
+$libBatchText = $libBatchText.Replace("__VCVARS__", $vcvars).Replace("__NINJA__", $ninjaDir).Replace("__SOURCE__", $cppSource).Replace("__LIB_BUILD__", $LibBuildDir).Replace("__BUILD_TYPE__", $BuildType).Replace("__QT_DIR__", $QtDir).Replace("__INSTALL__", $InstallDir)
+Set-Content -LiteralPath $libBatch -Value $libBatchText -Encoding Ascii
+& $libBatch
 if ($LASTEXITCODE -ne 0) { throw ("library build failed, cmd exit code " + $LASTEXITCODE) }
 
 # 类名清单：默认扫描刚安装好的头文件，自动收录全部可绑定类（无需手工维护白名单）
@@ -98,13 +110,22 @@ if ($Classes -eq "auto") {
     $classesFlag = "-DSHADCN_PY_CLASSES_FILE=" + $classesFile
 }
 
-$bindConfigure = @(
-    "call ""$vcvars"" >nul",
-    "set PATH=$ninjaDir;%PATH%",
-    "cmake -S ""$root\bindings\pyside6"" -B ""$BindBuildDir"" -G Ninja -DCMAKE_BUILD_TYPE=$BuildType -DSHADCN_PY_QT_DIR=$QtDir -DSHADCN_PY_INSTALL_DIR=""$InstallDir"" ""$classesFlag"" ""-DShiboken6Tools_DIR=$shibokenTools"" ""-DShiboken6_DIR=$shibokenCore"" ""-DPython_EXECUTABLE=$pyExePath"" ""-DPython3_EXECUTABLE=$pyExePath""",
-    "cmake --build ""$BindBuildDir"" --parallel"
-)
-cmd /c ($bindConfigure -join " && ")
+New-Item -ItemType Directory -Force -Path $BindBuildDir | Out-Null
+$bindingBatch = Join-Path $BindBuildDir "run-shadcn-binding-build.cmd"
+$bindingBatchText = @'
+@echo off
+call "__VCVARS__" >nul
+if errorlevel 1 exit /b %errorlevel%
+set "PATH=__NINJA__;%PATH%"
+cmake -S "__BIND_SOURCE__" -B "__BIND_BUILD__" -G Ninja -DCMAKE_BUILD_TYPE=__BUILD_TYPE__ -DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.exe -DSHADCN_PY_QT_DIR="__QT_DIR__" -DSHADCN_PY_INSTALL_DIR="__INSTALL__" "__CLASSES_FLAG__" "-DShiboken6Tools_DIR=__SHIBOKEN_TOOLS__" "-DShiboken6_DIR=__SHIBOKEN_CORE__" "-DPython_EXECUTABLE=__PYTHON_EXE__" "-DPython3_EXECUTABLE=__PYTHON_EXE__"
+if errorlevel 1 exit /b %errorlevel%
+cmake --build "__BIND_BUILD__" --parallel
+if errorlevel 1 exit /b %errorlevel%
+exit /b %errorlevel%
+'@
+$bindingBatchText = $bindingBatchText.Replace("__VCVARS__", $vcvars).Replace("__NINJA__", $ninjaDir).Replace("__BIND_SOURCE__", (Join-Path $root "bindings\pyside6")).Replace("__BIND_BUILD__", $BindBuildDir).Replace("__BUILD_TYPE__", $BuildType).Replace("__QT_DIR__", $QtDir).Replace("__INSTALL__", $InstallDir).Replace("__CLASSES_FLAG__", $classesFlag).Replace("__SHIBOKEN_TOOLS__", $shibokenTools).Replace("__SHIBOKEN_CORE__", $shibokenCore).Replace("__PYTHON_EXE__", $pyExePath)
+Set-Content -LiteralPath $bindingBatch -Value $bindingBatchText -Encoding Ascii
+& $bindingBatch
 if ($LASTEXITCODE -ne 0) { throw ("binding build failed, cmd exit code " + $LASTEXITCODE) }
 
 $pyd = Join-Path $BindBuildDir "ShadcnWidgetTools.pyd"

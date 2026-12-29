@@ -260,13 +260,20 @@ def check_fresh_build_script() -> None:
     script = SCRIPTS.parent / "bindings/pyside6/build.ps1"
     raw = script.read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf"), "build.ps1 需保留 UTF-8 BOM，Windows PowerShell 5.1 才能正确解析中文注释后的赋值"
-    text = raw.decode("utf-8-sig")
-    library = text.index('cmd /c ($libSteps -join " && ")')
+    text = raw.decode("utf-8-sig").replace("\r\n", "\n")
+    assert "cmd /c ($libSteps" not in text and "cmd /c ($bindConfigure" not in text, "不能用 cmd /c 拼接带引号和 && 的整条命令"
+    library = text.index("& $libBatch")
     classlist = text.index('& $pyExePath (Join-Path $root "scripts\\gen_pyside_classlist.py")')
-    binding = text.index('cmd /c ($bindConfigure -join " && ")')
+    binding = text.index("& $bindingBatch")
     assert library < classlist < binding, "auto 类清单必须在 C++ 库安装后、绑定构建前生成"
     assert '$classesFlag = "-DSHADCN_PY_CLASSES_FILE=" + $classesFile' in text
-    print("PASS build.ps1 先安装 C++ 库再生成类清单，最后构建绑定；保留 Windows PowerShell BOM")
+    for variable in ("$libBatchText", "$bindingBatchText"):
+        template = text.split(variable + " = @'\n", 1)[1].split("\n'@", 1)[0]
+        assert 'call "__VCVARS__" >nul' in template and "if errorlevel 1 exit /b %errorlevel%" in template, variable
+        assert "-DCMAKE_C_COMPILER=cl.exe" in template and "-DCMAKE_CXX_COMPILER=cl.exe" in template, variable
+        assert "cmake --build" in template and template.count("if errorlevel 1 exit /b %errorlevel%") >= 2, variable
+        assert "if errorlevel 1 exit /b %errorlevel%" in template.split("cmake --build", 1)[1], variable
+    print("PASS build.ps1 在批处理中加载 MSVC 并强制 cl.exe；先安装 C++ 库再生成类清单，最后构建绑定；保留 BOM")
 
 
 def main() -> int:
