@@ -1,7 +1,7 @@
 """ShadcnWidgetTools 的 Qt Widgets Designer 插件。"""
 from __future__ import annotations
 
-__version__ = "1.8.5"
+__version__ = "1.8.6"
 
 
 def main() -> int:

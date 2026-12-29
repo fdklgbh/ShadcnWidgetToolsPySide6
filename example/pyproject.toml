@@ -1,6 +1,6 @@
 [project]
 name = "shadcn-example"
-version = "1.8.5"
+version = "1.8.6"
 description = "ShadcnWidgetTools 的 PySide6 参考示例（独立于 shadcn 库发行）"
 requires-python = ">=3.12"
 dependencies = [

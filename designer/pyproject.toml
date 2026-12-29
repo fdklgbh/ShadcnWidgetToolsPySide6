@@ -1,6 +1,6 @@
 [project]
 name = "shadcn-designer"
-version = "1.8.5"
+version = "1.8.6"
 description = "ShadcnWidgetTools 的 Qt Widgets Designer 自定义控件插件"
 requires-python = ">=3.12"
 dependencies = [

@@ -59,7 +59,7 @@ wheels = [
 
 [[package]]
 name = "shadcn"
-version = "1.8.5"
+version = "1.8.6"
 source = { editable = "." }
 dependencies = [
     { name = "pyside6" },
@@ -84,7 +84,7 @@ dev = [
 
 [[package]]
 name = "shadcn-designer"
-version = "1.8.5"
+version = "1.8.6"
 source = { editable = "designer" }
 dependencies = [
     { name = "pyside6" },
@@ -99,7 +99,7 @@ requires-dist = [
 
 [[package]]
 name = "shadcn-example"
-version = "1.8.5"
+version = "1.8.6"
 source = { editable = "example" }
 dependencies = [
     { name = "pyside6" },

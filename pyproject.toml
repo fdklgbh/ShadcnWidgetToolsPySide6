@@ -1,6 +1,6 @@
 [project]
 name = "shadcn"
-version = "1.8.5"
+version = "1.8.6"
 description = "ShadcnWidgetTools 的 PySide6 原生绑定与可复用控件"
 readme = "README.md"
 authors = [

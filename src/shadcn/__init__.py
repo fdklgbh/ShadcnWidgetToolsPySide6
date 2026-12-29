@@ -12,7 +12,7 @@
 """
 from __future__ import annotations
 
-__version__ = "1.8.5"
+__version__ = "1.8.6"
 
 from .bootstrap import load
 
