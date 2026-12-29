@@ -1,0 +1,95 @@
+# 每日检查上游、按需编译与 GitHub Release
+
+[上游发布工作流](../.github/workflows/upstream-release.yml) 每天检查子模块上游；**只有出现新的上游版本才编译和发布**。版本未变但子模块有新提交时，只更新子模块指针，不占用构建资源。编译、onefile 打包和真实安装验收沿用各自的现有脚本。
+
+## 1. 每天检查什么、各分支做什么
+
+- 定时：每天 **UTC 20:00（北京时间次日 04:00）**；GitHub 的计划任务可能排队延后。
+- 手动：**Actions → Daily upstream release → Run workflow**。手动触发的默认规则与定时相同。
+- 只有提交到仓库默认分支并启用 Actions 后才会运行；本地存在工作流文件不等于已经发布过任何东西。
+
+`prepare` job 从子模块上游仓库的 `origin main` 获取最新提交 SHA 与该提交 `CMakeLists.txt` 的 `project(ShadcnFramework VERSION x.y.z …)`；`pyproject.toml` 的当前版本是已同步版本，gitlink 是当前固定的子模块提交。决策由纯 Python 脚本 [`plan_upstream_update.py`](../scripts/plan_upstream_update.py) 作出：
+
+| 上游版本与当前版本 | gitlink 状态 | 动作 | 编译？ |
+| --- | --- | --- | --- |
+| 上游更高 | 任意 | 更新子模块和全部版本字段，提交并推送，再编译发布 | 是 |
+| 相同 | 上游 main 的 SHA 与 gitlink 不同 | **只**更新子模块 gitlink 并提交推送 | 否 |
+| 相同 | SHA 也相同 | 没有变化，结束 | 否 |
+| 当前版本更高 | 任意 | 不降级、不改文件、不编译 | 否 |
+
+版本按点分数字逐段比较（如 `1.10.0 > 1.9.9`），必须为纯数字点分形式。决策只比较**当前仓库版本、上游版本、当前 gitlink、上游 main SHA**，不查询 Release。正常发布会在编译前先把仓库版本同步到上游版本，因此该版本只会编译一次；Release tag 为 `v<version>`，例如 `v1.8.6`。**同版本不再自动编译**。若一次已触发运行的编译或发布失败，可在该次运行页面使用 **Re-run failed jobs** 重跑下游任务；全新触发的一次运行若发现仓库版本已经同步、没有新版本，不会自动重编。
+
+### 1.1 新版本：同步版本并生成发布提交
+
+- 白名单包括子模块 gitlink 与本仓库版本元数据：三个 `pyproject.toml` 的 `[project].version`、两个 `__init__.py` 的 `__version__`、`uv.lock` 的三条工作区包版本，共六个文件八处字段及一个 gitlink。CMake 源码不改，子模块只是固定到上游提交。
+- [`sync_upstream_version.py`](../scripts/sync_upstream_version.py) 在内存中校验并准备所有替换，缺字段或重复匹配即失败；随后 `uv lock`，校验 `git diff --name-only` 只能是白名单、`git diff --check` 通过。
+- 只有 `prepare` 持有 `contents: write`；用内置 `GITHUB_TOKEN` 以 `github-actions[bot]` 提交 `chore: sync upstream v<version>`，不强推。推送失败即结束；推送成功后即使后续构建失败，也不会把未验证产物发布出去。
+
+### 1.2 同版本：只跟进子模块新提交
+
+固定到上游 main 的 `UPSTREAM_SHA`，父仓库唯一的改动必须是 `shadcnwidgettools` gitlink。提交 `chore: update upstream submodule v<version> (<短SHA>)` 并推送默认分支；不改版本字段、不跑 Windows 构建、不创建 Release。若上游之后又升版本，新版本构建会包含当时 main 的提交并同时更新版本。
+
+### 1.3 没有更新：正常结束
+
+`prepare` 成功结束，输出 `build=false`、`update_version=false`、`update_submodule=false`；`build` 与 `publish` 均因条件不满足被跳过。
+
+## 2. 只有新版本才执行的编译、测试与验收
+
+`build` 固定 Windows x64、Python 3.12、uv 0.13.13、Qt 6.10.1（`win64_msvc2022_64` + `qtshadertools`）、Nuitka 4.4.4；权限仅 `contents: read`，checkout 上一步提交的准确 SHA 和递归子模块。
+
+1. `uv sync --frozen` 后由 [`build.ps1`](../bindings/pyside6/build.ps1) 从子模块 C++ 源码编译库与 shiboken 绑定。打包**之前**依次运行回归，任何非零退出即停止：
+
+   | 脚本 | 验证内容 |
+   | --- | --- |
+   | `check_release_automation.py` | 按版本与 gitlink 的更新决策、同步的原子性/幂等性/白名单、覆盖报告门禁（离线固定数据） |
+   | `check_package_version.py` | 上游 CMake、三套元数据、`__version__`、锁文件、已安装版本一致 |
+   | `check_top_level_loading.py` | 顶层导入不预载、原生项按需加载、真实 Qt 控件构造与回调 |
+   | `check_generated_bindings.py` | 本次生成绑定暴露的 API/属性与固定检查 |
+   | `check_callback_adapters.py` | 四类 `std::function` 的 Python 回调桥接与生命周期 |
+   | `check_designer_integration.py` | 当前注册目录与包装类可构造、真实 `uic.exe` 编译并实例化全部包装 |
+   | `check_package_split.py` | 库、示例、Designer 三包的包边界与 wheel/sdist 清单 |
+
+2. 生成公开的库 wheel 和内部验收用 Designer wheel。后者只供下面的隔离安装/覆盖报告使用，**不进入上传 artifact，也不是 GitHub Release 附件**。
+3. 由 [`build_designer_onefile.py`](../scripts/build_designer_onefile.py) 生成便携 `shadcn-designer.exe`，然后用 `check_designer_onefile.py` 校验 x64 GUI PE，在隔离宿主环境路径的运行中加载随包 PySide6/原生绑定、注册全部当前包装类，并确认退出后清理解包目录。
+4. 新建 `build/release-venv`，安装 `pyside6==6.10.1`、刚生成的库 wheel 和内部验收用 Designer wheel；用该环境的 Python 重跑顶层加载检查并生成报告。报告生成器核对导入路径位于该 venv、元数据版本一致，避免以源码目录导入冒充安装验收。
+5. 只暂存三个交接文件供 `actions/upload-artifact@v7` 传给 `publish`：库 wheel、onefile、自动生成的 `release-info.md`；必须恰有三个，且明确断言其中不能有 `shadcn_designer-*.whl`。
+
+本地可先单独运行不需要完整 Windows 构建的自动化单测和便携成品检查（其余构建后回归见 [README](../README.md) 第 6 节）：
+
+```powershell
+uv run python scripts/check_release_automation.py
+uv run --with nuitka==4.4.4 --with zstandard python scripts/build_designer_onefile.py
+uv run python scripts/check_designer_onefile.py
+```
+
+`check_release_automation.py` 是离线单测，不访问 GitHub API，也不能替代 GitHub 上的首次实际运行。
+
+## 3. Release 内容与实测覆盖报告
+
+`publish` 只在所有构建、测试、打包与安装验收通过后才运行，并具有创建 Release 的 `contents: write`；`prepare` 的写权限仅用于推送同步提交，`build` 只读。下载 artifact 后核对两种 wheel 数量：库 wheel 恰一份，`shadcn_designer-*.whl` 零份；交接目录恰三个文件。再次检查同名 tag/Release 不存在，然后 `gh release create` 创建 `v<version>`，目标是实际编译提交、标为 latest。
+
+- **GitHub Release 的二进制附件**：`shadcn-<version>-cp312-cp312-win_amd64.whl` 与 `shadcn-designer.exe`。
+- **Release 正文**：自动生成的 `release-info.md`，通过 `--notes-file` 写入，不再重复作为下载附件。
+- 正常流程不会出现「当前版本 `1.8.5`、却已有 `v1.9.0` Release」；若仓库历史被回退或外部意外创建了同名 Release，`publish` 会拒绝覆盖或重传，不放宽为强制更新。
+
+[`gen_release_notes.py`](../scripts/gen_release_notes.py) 报告本次版本/上游 SHA/仓库提交、两个二进制附件的名称/大小/SHA-256，以及覆盖清单。报告自身是发布正文，无法在正文中自列自己的哈希。
+
+### 3.1 Wheel：类级绑定覆盖
+
+- 扫描安装头文件带 `SHADCN_EXPORT` 的公开类，核对生成器计划清单、构建后原生模块的 `hasattr` 与安装类清单；列已绑定类名单和逐个未绑定原因。
+- **类级覆盖只核对『类名是否存在并可访问』，不逐项核对类内每个成员函数、重载、参数、Q_PROPERTY 或信号是否都已生成、可调用且行为正确。** 当前上游公开类 151 个、绑定 150 个；未绑定 `ShadFlowLayout` 的原因是基类 `QLayout` 的布局项所有权问题，Python 侧提供 `FlowLayout`。
+- 硬错误包括计划选中却没有绑定、运行时出现计划外类、未绑定且无明确原因、类清单与头文件不一致、安装/原生版本不一致。
+
+### 3.2 Designer：注册覆盖与未生成清单
+
+- 已进入控件盒的类和分组来自实际 `shadcn_designer.registry.WIDGET_SPECS`；当前 116 个、7 组。
+- 列出已绑定但未在注册表的每个类及原因：现有明确不注册项来自 `EXCLUDED_WIDGETS`（非 QWidget、抽象、需宿主参数、模态框、浮层、应用窗口等）；上游新增并能绑定但未制作预览包装的类会单列为「尚未纳入 Designer 注册目录」，不谎称为明确排除。当前 34 个未生成。
+- 上游新绑定类会自动进入库 wheel，但不会擅自生成 Designer 预览/包装；新增未登记类如实列在清单中，不阻止库发布。注册/排除表冲突、指向未绑定类、计划漏项及版本不一致则阻止发布。
+- 覆盖报告生成器发现硬错误或缺少库 wheel/exe 时仍尽量写报告供排查，但返回非零；CI 阻止后续暂存及发布。
+
+## 4. 首次启用与人工边界
+
+1. 提交并推送包含工作流、决策/同步/报告脚本与回归的改动到默认分支。
+2. 启用 Actions，确认工作流有 `contents: write`。bot 向默认分支推送可能需要允许该工作流或调整默认分支保护；无需把个人 PAT 存入仓库。
+3. 手动运行并检查 `prepare` 决策日志、`build` 的测试、artifact 内恰三个交接文件、Release 二进制附件与正文。没有新版本时看到 build/publish 被跳过是正常行为。
+4. 自动回归不等同于真实 Designer GUI 拖放验收、所有控件视觉验收，或一台完全没有 Python/Qt 的 Windows 机器验收；这些仍需人工抽查。

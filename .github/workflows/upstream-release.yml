@@ -1,0 +1,294 @@
+name: Daily upstream release
+
+# 每天检查子模块上游 main：只有新的上游版本才编译发布；同版本仅跟踪上游子模块提交；无变化结束。
+on:
+  schedule:
+    # UTC 20:00（北京时间次日 04:00）。GitHub Actions 的 cron 使用 UTC。
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# 不让两次发布互相覆盖；排队而不是打断正在编译/上传的任务。
+concurrency:
+  group: upstream-release-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.13.13"
+  NUITKA_VERSION: "4.4.4"
+  QT_VERSION: "6.10.1"
+
+jobs:
+  prepare:
+    name: Check upstream and synchronize version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      update_version: ${{ steps.decide.outputs.update_version }}
+      update_submodule: ${{ steps.decide.outputs.update_submodule }}
+      version: ${{ steps.decide.outputs.version }}
+      commit: ${{ steps.revision.outputs.commit }}
+      upstream_sha: ${{ steps.revision.outputs.upstream_sha }}
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          submodules: false
+          persist-credentials: true
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: Fetch upstream main and read its version
+        id: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 从上游读取，而不是信任固定在当前提交里的旧子模块。
+          git submodule update --init -- shadcnwidgettools
+          pinned="$(git rev-parse HEAD:shadcnwidgettools)"
+          git -C shadcnwidgettools fetch --no-tags origin main
+          sha="$(git -C shadcnwidgettools rev-parse FETCH_HEAD)"
+          git -C shadcnwidgettools show "${sha}:CMakeLists.txt" > "$RUNNER_TEMP/upstream-CMakeLists.txt"
+          version="$(python - "$RUNNER_TEMP/upstream-CMakeLists.txt" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+          text = Path(sys.argv[1]).read_text(encoding="utf-8")
+          match = re.search(r"project\s*\([^)]*?\bVERSION\s+([0-9]+(?:\.[0-9]+)+)", text)
+          if match is None:
+              raise SystemExit("Cannot read project(... VERSION ...) from upstream CMakeLists.txt")
+          print(match.group(1))
+          PY
+          )"
+          if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+            echo "::error::Invalid upstream version: $version"
+            exit 1
+          fi
+          echo "Upstream main: $sha, version $version"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "pinned_sha=$pinned" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Decide build, submodule update, or stop
+        id: decide
+        shell: bash
+        env:
+          UPSTREAM_VERSION: ${{ steps.upstream.outputs.version }}
+          UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
+          PINNED_SHA: ${{ steps.upstream.outputs.pinned_sha }}
+        run: |
+          set -euo pipefail
+          current="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          python scripts/plan_upstream_update.py --current "$current" --upstream "$UPSTREAM_VERSION" \
+            --pinned-sha "$PINNED_SHA" --upstream-sha "$UPSTREAM_SHA" \
+            --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+          echo "version=$UPSTREAM_VERSION" >> "$GITHUB_OUTPUT"
+      - name: Synchronize versions and gitlink, push release commit
+        if: steps.decide.outputs.update_version == 'true'
+        shell: bash
+        env:
+          UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
+          VERSION: ${{ steps.decide.outputs.version }}
+        run: |
+          set -euo pipefail
+          git -C shadcnwidgettools checkout --detach "$UPSTREAM_SHA"
+          python scripts/sync_upstream_version.py --version "$VERSION"
+          uv lock
+          git diff --check
+          mapfile -t changed < <(git diff --name-only)
+          allowed=("shadcnwidgettools" "pyproject.toml" "uv.lock" "src/shadcn/__init__.py" "designer/pyproject.toml" "designer/shadcn_designer/__init__.py" "example/pyproject.toml")
+          if (( ${#changed[@]} == 0 )); then
+            echo "::error::Version changed but git diff is empty"
+            exit 1
+          fi
+          for path in "${changed[@]}"; do
+            found=false
+            for expected in "${allowed[@]}"; do
+              if [[ "$path" == "$expected" ]]; then found=true; break; fi
+            done
+            if [[ "$found" != true ]]; then
+              echo "::error::Unexpected file changed while syncing: $path"
+              exit 1
+            fi
+          done
+          git add -- "${changed[@]}"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "chore: sync upstream v${VERSION}"
+          git push origin "HEAD:${{ github.event.repository.default_branch }}"
+      - name: Update only submodule gitlink and push
+        if: steps.decide.outputs.update_submodule == 'true'
+        shell: bash
+        env:
+          UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
+          VERSION: ${{ steps.decide.outputs.version }}
+        run: |
+          set -euo pipefail
+          git -C shadcnwidgettools checkout --detach "$UPSTREAM_SHA"
+          mapfile -t changed < <(git diff --name-only)
+          if (( ${#changed[@]} != 1 )) || [[ "${changed[0]}" != "shadcnwidgettools" ]]; then
+            echo "::error::Submodule-only update changed unexpected paths: ${changed[*]}"
+            exit 1
+          fi
+          git add -- shadcnwidgettools
+          git diff --cached --check
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "chore: update upstream submodule v${VERSION} (${UPSTREAM_SHA:0:12})"
+          git push origin "HEAD:${{ github.event.repository.default_branch }}"
+      - name: Resolve build revision
+        id: revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # 报告指向实际参与编译的 gitlink，即本提交固定的子模块。
+          echo "upstream_sha=$(git -C shadcnwidgettools rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Compile, test, package and verify
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    env:
+      PYTHONUTF8: "1"
+      PYTHONUNBUFFERED: "1"
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Checkout prepared release revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 1
+          submodules: recursive
+          persist-credentials: false
+      - name: Set up Python 3.12 x64
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: Install Qt ${{ env.QT_VERSION }} for MSVC 2022 x64
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtshadertools
+          cache: true
+      - name: Synchronize Python dependencies from uv.lock
+        run: uv sync --frozen
+      - name: Build C++ library and PySide6 binding
+        shell: pwsh
+        run: pwsh -File bindings/pyside6/build.ps1 -QtDir "$env:QT_ROOT_DIR" -PythonExe .venv/Scripts/python.exe
+      - name: Run library, API, callback and Designer regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for check in check_release_automation.py check_package_version.py check_top_level_loading.py check_generated_bindings.py check_callback_adapters.py check_designer_integration.py check_package_split.py; do
+            echo "::group::$check"
+            .venv/Scripts/python.exe "scripts/$check"
+            echo "::endgroup::"
+          done
+      - name: Build public library wheel and internal Designer test wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv build --package shadcn --wheel --out-dir dist/pywheel
+          # 只用于验收环境安装；不进入上传 artifact 或 GitHub Release。
+          uv build --package shadcn-designer --wheel --out-dir build/release-designer-wheel
+          ls -l dist/pywheel
+          ls -l build/release-designer-wheel
+      - name: Build portable Designer onefile
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --no-sync --with "nuitka==$NUITKA_VERSION" --with zstandard python scripts/build_designer_onefile.py
+          uv run --no-sync python scripts/check_designer_onefile.py
+      - name: Install validation wheels into a fresh release venv
+        shell: pwsh
+        run: |
+          uv venv --python 3.12 build/release-venv
+          $venvPython = (Resolve-Path "build/release-venv/Scripts/python.exe").Path
+          $libraryWheel = (Get-ChildItem "dist/pywheel/shadcn-*.whl" | Select-Object -First 1).FullName
+          $designerWheel = (Get-ChildItem "build/release-designer-wheel/shadcn_designer-*.whl" | Select-Object -First 1).FullName
+          uv pip install --python $venvPython "pyside6==6.10.1" $libraryWheel $designerWheel
+          & $venvPython scripts/check_top_level_loading.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Generate coverage gate and release notes from installed packages
+        shell: pwsh
+        run: |
+          $venvPython = (Resolve-Path "build/release-venv/Scripts/python.exe").Path
+          & $venvPython scripts/gen_release_notes.py --require-installed --upstream-sha "${{ needs.prepare.outputs.upstream_sha }}" --repo-commit "${{ needs.prepare.outputs.commit }}" --output build/release-info.md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "build/release-info.md")) { throw "Release notes missing" }
+      - name: Stage verified release assets
+        shell: pwsh
+        run: |
+          $staging = New-Item -ItemType Directory -Force -Path "build/release-assets"
+          Copy-Item "dist/pywheel/shadcn-*.whl" -Destination $staging.FullName
+          Copy-Item "dist/designer/shadcn-designer.exe" -Destination $staging.FullName
+          Copy-Item "build/release-info.md" -Destination $staging.FullName
+          $files = @(Get-ChildItem $staging.FullName -File)
+          if ($files.Count -ne 3) { throw "Expected exactly three release files, got $($files.Count)" }
+          if (@($files | Where-Object { $_.Name -like "shadcn_designer-*.whl" }).Count -ne 0) { throw "Designer wheel must not be staged" }
+          Get-ChildItem $staging.FullName -File | Select-Object Name, Length
+      - name: Upload verified release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: upstream-release-${{ needs.prepare.outputs.version }}
+          path: build/release-assets/
+          if-no-files-found: error
+          retention-days: 5
+
+  publish:
+    name: Publish GitHub Release
+    needs: [prepare, build]
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified release assets
+        uses: actions/download-artifact@v8
+        with:
+          name: upstream-release-${{ needs.prepare.outputs.version }}
+          path: release-assets
+      - name: Create release with generated notes and artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          test -f release-assets/release-info.md
+          test -f release-assets/shadcn-designer.exe
+          shopt -s nullglob
+          library=(release-assets/shadcn-*.whl)
+          designer_wheels=(release-assets/shadcn_designer-*.whl)
+          test "${#library[@]}" -eq 1
+          test "${#designer_wheels[@]}" -eq 0
+          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 3
+          # 若外部已创建同名 release，宁可失败也不覆盖或重复上传。
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $tag already exists; refusing to overwrite"
+            exit 1
+          fi
+          gh release create "$tag" "${library[0]}" release-assets/shadcn-designer.exe \
+            --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "ShadcnWidgetTools ${tag}" \
+            --notes-file release-assets/release-info.md --latest

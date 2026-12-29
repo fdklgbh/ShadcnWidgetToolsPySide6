@@ -136,6 +136,7 @@ uv run example
 ```
 ShadcnWidgetTools/
 ├─ pyproject.toml                 # uv 根工程（shadcn 库 + workspace；dev 组另有 shadcn-example、shadcn-designer）
+├─ .github/workflows/             # upstream-release.yml：每日检查上游、Windows 编译、回归、附件和 GitHub Release
 ├─ build_backend.py               # 自带的 PEP 517 后端：只打 shadcn 库与原生绑定（第 11 节）
 ├─ PORTING.md                     # 从 C++ 移植页面时必须遵守的约定（写页面前先读）
 ├─ README.md
@@ -167,7 +168,7 @@ ShadcnWidgetTools/
 │  ├─ pyproject.toml              # 自己的 [project.scripts] shadcn-designer = "shadcn_designer:main"
 │  ├─ build_backend.py            # 插件自己的纯 Python wheel / editable / sdist 后端
 │  └─ shadcn_designer/            # launcher、wrappers（同名原生子类与中文预览）、registry（116 个注册项）和 plugins/
-├─ scripts/                       # 生成类表/typesystem/译文、回归检查；build_designer_onefile.py 打单文件 Designer，designer_onefile_entry.py 是入口
+├─ scripts/                       # 生成类表/typesystem/译文、回归检查、版本同步与发布覆盖报告、build_designer_onefile.py 及入口
 ├─ docs/                          # 绑定重建记录、迁移试验、截图、Designer 指南及真实保存的示例 docs/examples/designer-nested.ui
 └─ shadcnwidgettools/             # Git 子模块：上游 C++ 控件库、示例与第三方依赖
 ```
@@ -229,6 +230,12 @@ uv run python scripts/check_top_level_loading.py
 
 ```powershell
 uv run python scripts/check_package_split.py
+```
+
+发布自动化离线回归（临时目录固定样例：同步更新六个文件的八处版本字段且无部分写入；报告对新增未包装类明列缺口，计划遗漏、版本不一致等硬错误阻断发布）：
+
+```powershell
+uv run python scripts/check_release_automation.py
 ```
 
 Designer 插件的无窗口集成回归（真实 Qt/`uic.exe`：116 个包装类与注册接口、所有控件生成 `.ui` 后编译与实例化、StackedWidget/ScrollArea 的运行时子控件、真实 Designer 保存的嵌套示例）：
@@ -366,3 +373,11 @@ uv run python scripts/check_designer_onefile.py
 Nuitka onefile 成品位于 `dist/designer/shadcn-designer.exe`（约 30.5 MiB，Git 忽略）：Nuitka 只编译小型启动器，exe 内嵌的是最小 CPython + Qt Widgets/PySide6/原生绑定便携运行时，不依赖本机 `.venv`、`uv` 或源码目录。构建脚本会先验证便携运行时能导入 116 个控件的注册表；打包细节、临时目录要求与本机实测验收入口见 [Designer 插件指南](docs/designer.md) 第 6.2 节。
 
 真实 Designer GUI 拖放的验收证据、边界及打包清单见 [Designer 插件指南](docs/designer.md)；其中自动化回归覆盖 116 个包装类/注册接口与真实 `uic.exe` 运行时，真实 GUI 的嵌套结果固化为 [designer-nested.ui](docs/examples/designer-nested.ui)。
+
+## 13. 每日上游检查、编译、测试与发布
+
+[每日上游发布工作流](.github/workflows/upstream-release.yml) 在每天 UTC 20:00（北京时间次日 04:00）读取子模块上游 `origin main` 的 CMake 版本，也可在 Actions 页面手动触发。**只有上游版本高于当前版本时才进入 Windows x64 构建**。版本相同但上游 main 有新提交时，只更新子模块 gitlink 并提交推送，不编译、不发布；子模块也无变化（或本地版本更高）时直接结束。新版本构建会同步 gitlink、三套包版本和锁文件，实际编译 C++ 库和 shiboken 绑定，依次运行七组回归，再生成库 wheel、内部验收用 Designer wheel 和便携 onefile。
+
+隔离自检通过后，在新建 venv 中安装本次构建的 wheel、再次验证并写出 Release 说明。**GitHub Release 的二进制附件只有库 wheel 和 `shadcn-designer.exe`；`shadcn_designer` wheel 仅用于内部验收，不发布；`release-info.md` 是 Release 正文，不再作为下载附件。** 报告从**实际安装**的包计算：Wheel 章节列已绑定/未绑定的全部上游导出类及原因（只核对类是否存在，不逐项保证方法、重载或信号）；Designer 章节列已进入控件盒的类及分组、未生成的类及原因，区分「明确不注册」与「上游新增已绑定但尚未制作预览包装」，不会把遗漏写成排除，也不会因新包装缺口误拦库发布。计划未绑定成功、清单不一致、版本不符或缺少库 wheel/exe 则拦发布。
+
+决策分支、版本同步与仅更新子模块的提交规则、门禁、首次启用与重跑边界见 [每日上游发布自动化指南](docs/release-automation.md)。build job 只读且仅在所有检查通过后上传交接文件；prepare 只推送同步提交，publish 才创建 Release。本地已做脚本单测与工作流静态检查；**尚未推送或实际触发 GitHub 云端工作流**。

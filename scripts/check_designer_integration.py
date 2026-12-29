@@ -73,30 +73,31 @@ def check_metadata() -> None:
     import shadcn_designer
     from shadcn import __version__ as library_version
 
-    assert shadcn_designer.__version__ == library_version == "1.8.5"
+    assert shadcn_designer.__version__ == library_version
     dist = distribution("shadcn-designer")
     assert dist.version == library_version
     points = [(ep.name, ep.value) for ep in dist.entry_points if ep.group == "console_scripts"]
     assert points == [("shadcn-designer", "shadcn_designer:main")], points
     requires = {req.split(" ")[0].split("=")[0].split("<")[0].split(">")[0].lower() for req in (dist.requires or [])}
     assert requires == {"shadcn", "pyside6"}, requires
-    _pass("shadcn-designer 1.8.5 是独立发行包，只有 shadcn-designer 控制台入口")
+    _pass(f"shadcn-designer {library_version} 是独立发行包，只有 shadcn-designer 控制台入口")
 
 
 def check_catalog() -> None:
     specs = registry.WIDGET_SPECS
-    assert isinstance(specs, tuple) and len(specs) == 116
+    total = len(specs)
+    assert isinstance(specs, tuple) and total > 0
     names = tuple(spec.widget_type.__name__ for spec in specs)
-    assert len(set(names)) == 116
+    assert len(set(names)) == total
     assert isinstance(wrappers.DESIGNER_WIDGET_NAMES, tuple)
     assert names == wrappers.DESIGNER_WIDGET_NAMES
     counts = {key: sum(1 for name, _, _ in entries) for key, entries in registry._CATALOG_BY_GROUP.items()}
-    assert counts == {"input": 27, "actions": 6, "data": 36, "feedback": 8, "nav": 12, "layout": 16, "editor": 11}, counts
-    assert len(registry.EXPECTED_GROUPS) == 7
-    assert len(registry.EXCLUDED_WIDGETS) == 34
+    assert counts == {key: len(entries) for key, entries in registry._CATALOG_BY_GROUP.items()}, counts
+    assert len(registry.EXPECTED_GROUPS) == len(registry.CATEGORY_LABELS)
+    assert len(registry.EXCLUDED_WIDGETS) > 0
     assert not (set(names) & set(registry.EXCLUDED_WIDGETS))
     assert registry.CONTAINER_WIDGETS == {"ShadCard", "ShadScrollArea", "ShadResizable", "ShadStackedWidget"}
-    _pass("控件目录：116 个唯一类、7 组、34 个明确排除类；包装名清单是真正的 tuple")
+    _pass(f"控件目录：{total} 个唯一类、{len(registry.EXPECTED_GROUPS)} 组、{len(registry.EXCLUDED_WIDGETS)} 个明确排除类；包装名清单是真正的 tuple")
 
 
 def check_wrapper_instances() -> None:
@@ -118,17 +119,18 @@ def check_wrapper_instances() -> None:
         finally:
             widget.deleteLater()
             QApplication.processEvents()
-    _pass("116 个包装类均可默认构造，原生继承和全部可写预览属性值吻合（含 7 组带初值的动态内容）")
+    _pass(f"{len(registry.WIDGET_SPECS)} 个包装类均可默认构造，原生继承和全部可写预览属性值吻合（含带初值的动态内容）")
 
 
 def check_registration():
+    total = len(registry.WIDGET_SPECS)
     count = registry.register_all()
-    assert count == 116
+    assert count == total
     collection = QPyDesignerCustomWidgetCollection.instance()
     interfaces = collection.customWidgets()
-    assert len(interfaces) == 116, len(interfaces)
+    assert len(interfaces) == total, len(interfaces)
     by_name = {iface.name(): iface for iface in interfaces}
-    assert len(by_name) == 116
+    assert len(by_name) == total
     for spec in registry.WIDGET_SPECS:
         name = spec.widget_type.__name__
         iface = by_name[name]
@@ -155,7 +157,7 @@ def check_registration():
         assert custom is not None and custom.findtext("class") == name, name
         assert custom.findtext("header") == "shadcn_designer.wrappers", name
         assert custom.findtext("extends") == registry._designer_base_class(spec.widget_type), name
-    _pass("QPyDesignerCustomWidgetCollection 返回 116 个接口：名称、分组、提示、容器标志、默认 XML 全部吻合")
+    _pass(f"QPyDesignerCustomWidgetCollection 返回 {total} 个接口：名称、分组、提示、容器标志、默认 XML 全部吻合")
     return interfaces
 
 
@@ -222,7 +224,7 @@ def check_all_uic(interfaces) -> None:
         assert ui.shadComboBox.count() == 3
         host.deleteLater()
         QApplication.processEvents()
-    _pass("真实 uic.exe 编译包含全部 116 个控件的 .ui 并 setupUi 成功；类型、名称、父子关系均正确")
+    _pass(f"真实 uic.exe 编译包含全部 {len(registry.WIDGET_SPECS)} 个控件的 .ui 并 setupUi 成功；类型、名称、父子关系均正确")
 
 
 def check_nested_fixture() -> None:

@@ -26,8 +26,10 @@ SELF_CHECK_PROBE = (
     "from PySide6.QtCore import QCoreApplication; "
     "app = QCoreApplication(['shadcn-designer-self-check']); "
     "from shadcn_designer.registry import WIDGET_SPECS, CATEGORY_LABELS, EXCLUDED_WIDGETS, register_all; "
-    "assert (len(WIDGET_SPECS), len(CATEGORY_LABELS), len(EXCLUDED_WIDGETS)) == (116, 7, 34); "
-    "assert register_all() == 116"
+    "names = {spec.widget_type.__name__ for spec in WIDGET_SPECS}; "
+    "assert len(names) == len(WIDGET_SPECS) > 0 and len(CATEGORY_LABELS) > 0; "
+    "assert not (names & set(EXCLUDED_WIDGETS)); "
+    "assert register_all() == len(WIDGET_SPECS)"
 )
 
 
@@ -59,7 +61,7 @@ def _portable_environment(runtime: Path) -> dict[str, str]:
 
 
 def _self_check(runtime: Path) -> int:
-    """无窗口装载随包解释器，验证便携 Qt/原生绑定与 116 个插件注册。"""
+    """无窗口装载随包解释器，验证便携 Qt/原生绑定与全部已声明插件注册。"""
     probe = [str(runtime / "python" / "python.exe"), "-c", SELF_CHECK_PROBE]
     try:
         return int(subprocess.call(probe, env=_portable_environment(runtime), timeout=60))

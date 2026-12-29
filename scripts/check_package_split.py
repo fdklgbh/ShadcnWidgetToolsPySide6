@@ -181,7 +181,7 @@ def check_designer_workspace():
             assert not any(n.endswith((".so", ".pyd", ".dll")) for n in payload), "designer wheel 应为纯 Python"
             assert zf.read(f"{info}/entry_points.txt").decode("utf-8") == "[console_scripts]\nshadcn-designer = shadcn_designer:main\n"
             metadata = zf.read(f"{info}/METADATA").decode("utf-8")
-            assert "Name: shadcn-designer\n" in metadata and "Version: 1.8.5\n" in metadata
+            assert "Name: shadcn-designer\n" in metadata and f"Version: {backend._version()}\n" in metadata
             assert "Requires-Dist: shadcn\n" in metadata and "Requires-Dist: pyside6==6.10.1\n" in metadata, metadata
             assert "Root-Is-Purelib: true\n" in zf.read(f"{info}/WHEEL").decode("utf-8")
             _verify_record(zf, f"{info}/RECORD")
