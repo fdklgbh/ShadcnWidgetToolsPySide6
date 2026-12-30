@@ -2,8 +2,10 @@
 """从实际安装的原生模块/Designer 插件生成发布说明，并校验没有静默漏项。
 
 构建流程先安装生成的 wheel，再用该虚拟环境的 Python 运行本脚本（--require-installed）。
-检查是类级覆盖：上游 SHADCN_EXPORT 公开类是否在已编译模块上实际存在，以及
-实际可用的类是否都被 Designer 注册或明确排除；不等同于逐方法/逐控件 GUI 验收。
+类级检查核对上游 SHADCN_EXPORT 公开类是否在已编译模块上实际存在，以及
+实际可用的类是否都被 Designer 注册或明确排除。传入 --member-audit 时还要求
+安装后成员级审计通过，并把逐方法/重载/参数、属性、信号证据写入说明；这些检查
+仍不等同于逐调用路径的行为测试或逐控件 GUI 验收。
 发现“已选中却没编译进去”、清单失效或版本不一致时，仍写出报告但返回非零。
 上游新增且已绑定但尚无 Designer 包装的类不阻止库发布，会单独列入未生成清单。
 """
@@ -11,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import re
 import sys
 import tomllib
@@ -24,6 +27,7 @@ ROOT = SCRIPTS.parent
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 import gen_pyside_classlist as class_list
+import audit_binding_members as member_audit
 
 
 @dataclass(frozen=True)
@@ -170,6 +174,108 @@ def check_isolated_install(version: str) -> list[str]:
     return errors
 
 
+MEMBER_AUDIT_TOTAL_KEYS = (
+    "exported_classes", "runtime_bound_exports", "unbound_classes", "unbound_members",
+    "known_unbound_classes", "unexpected_unbound_classes", "helper_types_audited",
+    "helper_types_bound", "classes_failed", "public_callables", "public_callables_covered",
+    "public_callables_uncovered", "method_raw_generated", "method_python_adapted",
+    "method_output_parameter_projection", "method_protected_not_generated",
+    "method_deleted_ignored", "method_lifecycle_ignored", "properties_verified",
+    "properties_failed", "signals_verified", "signals_failed", "fields_verified",
+    "fields_failed", "invariant_ok", "hard_failure",
+)
+
+
+def load_member_audit(path: Path, coverage: dict, header_dir: Path) -> tuple[dict | None, list[str]]:
+    """Read the post-install member report and bind it to this exact wheel/headers.
+
+    This is a freshness/consistency check, not a substitute for running the audit:
+    CI generates the report from the installed wheel immediately before this read.
+    Only a schema-complete report is thrown to the renderer; a bad or stale report
+    always adds an error and prevents publishing.
+    """
+    errors: list[str] = []
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        return None, [f"无法读取成员级审计报告 {path}：{type(exc).__name__}: {exc}"]
+    if not isinstance(report, dict):
+        return None, ["成员级审计报告顶层不是 JSON 对象"]
+    totals, classes, gate = report.get("totals"), report.get("classes"), report.get("gate")
+    if not isinstance(totals, dict) or not isinstance(classes, dict) or not isinstance(gate, dict):
+        return None, errors + ["成员级审计报告缺少 totals/classes/gate 对象"]
+    missing = [key for key in MEMBER_AUDIT_TOTAL_KEYS if key not in totals]
+    if missing or "passed" not in gate:
+        return None, errors + [f"成员级审计报告字段不完整：totals 缺 {missing} 或 gate.passed"]
+    if report.get("format_version") != 1:
+        errors.append(f"成员级审计报告 format_version 不是 1：{report.get('format_version')!r}")
+    if report.get("runtime_mode") != "installed":
+        errors.append("成员级审计不是从已安装 wheel 运行（runtime_mode != installed）")
+    expected_hash = sha256(Path(coverage["native_file"]))
+    if report.get("runtime_native_sha256") != expected_hash:
+        errors.append("成员级审计 runtime_native_sha256 与实际安装的原生模块哈希不一致")
+    if report.get("wrapper_native_sha256") != expected_hash:
+        errors.append("成员级审计 wrapper_native_sha256 与实际安装的原生模块哈希不一致")
+    if gate.get("passed") is not True:
+        errors.append("成员级审计门禁未通过（gate.passed 不是 true）")
+    if totals.get("hard_failure") is not False or gate.get("hard_failure") is not False:
+        errors.append("成员级审计存在硬失败（hard_failure）")
+    if totals.get("invariant_ok") is not True:
+        errors.append("成员级审计成员分类计数不守恒（invariant_ok）")
+    if totals.get("unexpected_unbound_classes") != 0 or gate.get("unexpected_unbound_classes") != 0:
+        errors.append("成员级审计存在未登记的整类缺口")
+    for name in ("known_member_gaps", "known_unbound_classes", "known_gaps_disclosed"):
+        value = gate.get(name)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            errors.append(f"成员级审计 gate.{name} 非法：{value!r}")
+    disclosed = gate.get("known_member_gaps", 0) + gate.get("known_unbound_classes", 0)
+    if gate.get("known_unbound_classes") != totals.get("known_unbound_classes"):
+        errors.append("成员级审计 gate/totals 的已知整类缺口数不一致")
+    if gate.get("known_member_gaps") != totals.get("method_known_gap", 0):
+        errors.append("成员级审计 gate/totals 的已知成员缺口数不一致")
+    if gate.get("known_gaps_disclosed") != disclosed:
+        errors.append("成员级审计 gate 的已知缺口披露计数不一致")
+    policy = report.get("policy")
+    if not isinstance(policy, dict) or (disclosed and policy.get("allow_known_gaps") is not True):
+        errors.append("成员级审计含已知缺口，但没有显式 allow_known_gaps 策略")
+    if totals["exported_classes"] != len(coverage["exports"]):
+        errors.append("成员级审计导出的类数与类级报告不一致")
+    if totals["runtime_bound_exports"] != len(coverage["bound"]):
+        errors.append("成员级审计运行时绑定类数与类级报告不一致")
+    if totals["unbound_classes"] != len(coverage["unbound"]):
+        errors.append("成员级审计整类未绑定数与类级报告不一致")
+    if totals["classes_failed"] != 0:
+        errors.append(f"成员级审计有 {totals['classes_failed']} 个失败类")
+    if totals["public_callables_uncovered"] != 0:
+        errors.append(f"成员级审计有 {totals['public_callables_uncovered']} 个未覆盖公开可调用项")
+    if totals["properties_failed"] or totals["signals_failed"] or totals["fields_failed"]:
+        errors.append("成员级审计有失败的 Q_PROPERTY、Q_SIGNALS 或字段")
+    invalid_classes = [
+        name for name, info in classes.items()
+        if not isinstance(info, dict) or not isinstance(info.get("exported"), bool)
+        or info.get("status") not in ("ok", "failed", "unbound_class", "missing_declaration")
+    ]
+    if invalid_classes:
+        errors.append(f"成员级审计类记录结构非法：{invalid_classes[:10]}")
+    else:
+        reported_exports = {name for name, info in classes.items() if info.get("exported")}
+        reported_bound = {name for name, info in classes.items() if info.get("exported") and info.get("runtime_bound")}
+        if reported_exports != set(coverage["exports"]):
+            errors.append("成员级审计的导出类清单与当前头文件不一致")
+        if reported_bound != set(coverage["bound"]):
+            errors.append("成员级审计的运行时绑定类清单与当前已安装模块不一致")
+        bad_bound = sorted(name for name in reported_bound if classes[name].get("status") != "ok")
+        if bad_bound:
+            errors.append(f"成员级审计将已绑定类标为失败/未绑定：{bad_bound}")
+        bad_unbound = sorted(name for name in set(coverage["exports"]) - reported_bound
+                             if classes.get(name, {}).get("status") != "unbound_class")
+        if bad_unbound:
+            errors.append(f"成员级审计没有把未绑定类标为 unbound_class：{bad_unbound}")
+    if not isinstance(report.get("headers"), list) or sorted(report["headers"]) != sorted(p.name for p in header_dir.glob("*.h")):
+        errors.append("成员级审计报告的头文件清单与当前安装头文件不一致")
+    return report, errors
+
+
 def _artifact(path: Path) -> Artifact:
     if not path.is_file():
         raise FileNotFoundError(f"发布附件不存在：{path}")
@@ -196,7 +302,8 @@ def _code_list(names: list[str]) -> str:
     return "、".join(f"`{name}`" for name in names) if names else "（无）"
 
 
-def render_markdown(coverage: dict, artifacts: list[Artifact], *, upstream_sha: str, repo_commit: str, isolated: bool, generated_at: str | None = None) -> str:
+def render_markdown(coverage: dict, artifacts: list[Artifact], *, upstream_sha: str, repo_commit: str, isolated: bool, generated_at: str | None = None,
+                    completed_member_audit: dict | None = None) -> str:
     version = coverage["version"]
     stamp = generated_at or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     lines = [
@@ -214,6 +321,9 @@ def render_markdown(coverage: dict, artifacts: list[Artifact], *, upstream_sha: 
     ]
     for item in artifacts:
         lines.append(f"| `{item.path.name}` | {item.size} | `{item.sha256}` |")
+    if completed_member_audit is not None:
+        lines.append("")
+        lines.append("- `binding-audit.json`：另一份机器可读的逐成员审计附件，包含 C++ 声明、生成的签名原文、wrapper 索引与每个成员的核对状态。")
     lines += [
         "",
         "- `shadcn-*.whl`：Windows x64 / CPython 3.12 的 C++ 核心 + shiboken 绑定，内含三个原生文件。",
@@ -227,7 +337,9 @@ def render_markdown(coverage: dict, artifacts: list[Artifact], *, upstream_sha: 
         f"- 绑定生成器计划编译清单：{len(coverage["planned"])} 个；原生模块位置：`{coverage["native_file"]}`。",
         f"- 发布验收环境：`{sys.prefix}`" + ("（新建虚拟环境，从本次构建的 wheel 安装并导入；Designer wheel 只作内部验收，不发布）。" if isolated else "。"),
         "",
-        "这是**类级**覆盖：只检查同名类能否被访问，没有逐项核对类里的每个成员函数、重载、参数、属性或信号是否已生成、可调用且行为一致；生成器默认跳过 `QLayout` 子类。",
+        ("上表仍是**类级**清单，只回答公开类是否存在、是否可导入，不能据此推断类内成员完整；逐成员的证据见『成员级 API 审计』一节。生成器默认跳过 `QLayout` 子类。"
+         if completed_member_audit is not None else
+         "这是**类级**覆盖：只检查同名类能否被访问，没有逐项核对类里的每个成员函数、重载、参数、属性或信号是否已生成、可调用且行为一致；生成器默认跳过 `QLayout` 子类。"),
         "",
         f"### 已绑定的 {len(coverage["bound"])} 个类",
         "",
@@ -267,14 +379,16 @@ def render_markdown(coverage: dict, artifacts: list[Artifact], *, upstream_sha: 
     ]
     for name, reason in coverage["missing_designer"]:
         lines.append(f"| `{name}` | {reason} |")
+    if completed_member_audit is not None:
+        lines += ["", *member_audit.render_audit_markdown(completed_member_audit).splitlines()]
     lines += [
         "",
         "## 发布门禁与测试边界",
         "",
-        "- 构建门禁：用固定 Qt 6.10.1 / MSVC 从子模块 C++ 源码构建库与 shiboken 绑定；发布前运行自动化自检、版本一致性、顶层加载、生成绑定 API、回调适配、Designer 集成与包拆分回归，onefile 另跑隔离自检。",
-        "- 产物：发布一个库 wheel 和 Designer onefile；Designer wheel 只作内部验收依赖，不随 Release 发布。在新建虚拟环境里从本次构建的 wheel 安装后生成此报告，确认不是从源码目录导入。",
+        "- 构建门禁：用固定 Qt 6.10.1 / MSVC 从子模块 C++ 源码构建库与 shiboken 绑定；发布前运行自动化自检、版本一致性、顶层加载、生成绑定 API、回调适配、Designer 集成与包拆分回归，onefile 另跑隔离自检。成员级输入报告由 C++ 声明 AST、shiboken 生成的签名/属性表、实际已安装轮子的运行时三方核对，并校验报告本身与轮子哈希、头文件、类清单一致。",
+        "- 产物：发布一个库 wheel 和 Designer onefile；Designer wheel 只作内部验收依赖，不随 Release 发布。在新建虚拟环境里从本次构建的 wheel 安装后生成此报告，确认不是从源码目录导入。成员级证据以 `binding-audit.json` 单独上传；已知且明确登记的缺口仍会写入门禁与清单，未知缺口直接失败。",
         "- onefile：校验 x64 GUI PE、隔离宿主 Python/Qt/插件环境路径运行 `--shadcn-self-check`，并校验退出后清理临时解压目录。",
-        "- 自动检查覆盖类和注册接口、uic 生成/实例化与打包完整性；不代替每个控件的真实 Designer 手工拖放验收或独立无 Python 机器测试。",
+        "- 自动检查覆盖类和注册接口、成员方法/重载/参数/属性/信号的静态结构与运行时可得性、uic 生成/实例化与打包完整性；不代替每个成员调用路径的行为测试、每个控件的真实 Designer 手工拖放验收或独立无 Python 机器测试。",
         "",
         f"覆盖校验：**{"通过" if not coverage["errors"] else "失败"}**。",
         "",
@@ -305,6 +419,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", default=str(ROOT / "build" / "release-info.md"))
     parser.add_argument("--require-installed", action="store_true", help="要求导入位于当前 sys.prefix 的已安装 wheel")
     parser.add_argument("--skip-artifacts", action="store_true", help="只检查覆盖并写报告，不要求 wheel/exe 已存在")
+    parser.add_argument("--member-audit", type=Path, default=None,
+                        help="本次安装后由 audit_binding_members.py --use-installed-runtime 生成的 JSON；校验并写入说明")
     args = parser.parse_args(argv)
     coverage = collect_coverage(Path(args.header_dir).resolve(), Path(args.classes_file).resolve())
     if args.require_installed:
@@ -314,6 +430,12 @@ def main(argv: list[str] | None = None) -> int:
         if planned_for_headers != set(coverage["planned"]):
             coverage["errors"].append("classes.txt 与当前头文件的生成器选择不一致；请用本次构建的类清单")
 
+    header_dir = Path(args.header_dir).resolve()
+    completed_member_audit: dict | None = None
+    if args.member_audit is not None:
+        completed_member_audit, member_errors = load_member_audit(args.member_audit, coverage, header_dir)
+        coverage["errors"] += member_errors
+
     artifacts: list[Artifact] = []
     if not args.skip_artifacts:
         version = coverage["version"]
@@ -321,11 +443,15 @@ def main(argv: list[str] | None = None) -> int:
         coverage["errors"] += artifact_errors
     upstream_sha = args.upstream_sha or _git_head(ROOT, ROOT / "shadcnwidgettools")
     repo_commit = args.repo_commit or _git_head(ROOT)
-    text = render_markdown(coverage, artifacts, upstream_sha=upstream_sha, repo_commit=repo_commit, isolated=args.require_installed)
+    text = render_markdown(coverage, artifacts, upstream_sha=upstream_sha, repo_commit=repo_commit, isolated=args.require_installed,
+                           completed_member_audit=completed_member_audit)
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(text, encoding="utf-8", newline="\n")
     print(f"发布覆盖：上游公开类 {len(coverage["exports"])}；已绑定 {len(coverage["bound"])}；未绑定 {len(coverage["unbound"])}；Designer 注册 {len(coverage["registered"])}；未生成 {len(coverage["excluded"])}")
+    if completed_member_audit is not None:
+        mt = completed_member_audit["totals"]
+        print(f"成员级证据：公开可调用项 {mt['public_callables_covered']}/{mt['public_callables']}；属性 {mt['properties_verified']}/{mt['properties_verified'] + mt['properties_failed']}；信号 {mt['signals_verified']}/{mt['signals_verified'] + mt['signals_failed']}；字段 {mt['fields_verified']}/{mt['fields_verified'] + mt['fields_failed']}")
     print(f"发布说明已写入：{output}")
     for error in coverage["errors"]:
         print(f"COVERAGE ERROR: {error}", file=sys.stderr)

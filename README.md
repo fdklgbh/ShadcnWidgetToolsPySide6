@@ -238,6 +238,15 @@ uv run python scripts/check_package_split.py
 uv run python scripts/check_release_automation.py
 ```
 
+成员级 API 审计及其离线回归。审计用 libclang 解析真实头文件，并核对 shiboken wrapper 签名/属性表与实际运行时（不是只数同名类）：
+
+```powershell
+uv run --with libclang==18.1.1 python scripts/audit_binding_members.py --allow-known-gaps --output build/binding-audit.json --markdown build/binding-audit.md
+uv run python scripts/check_binding_member_audit.py
+```
+
+`--allow-known-gaps` 只允许已登记并披露的类级/成员缺口；未登记缺口、形参/返回类型错配、属性或信号不一致仍返回非零。省略该参数时，即使只有已登记缺口也会失败。当前本地实跑覆盖 150 个已绑定类内 3340/3340 项公开可调用成员、608/608 个 Q_PROPERTY、215/215 个信号；唯一整类例外是 `ShadFlowLayout`（15 项，基类 QLayout 无法安全绑定，使用 Python `FlowLayout`）。审计证明签名、元数据与可访问性，不等于每个路径的行为测试；完整范围见 [发布自动化指南](docs/release-automation.md) 第 3.1.1 节。
+
 Designer 插件的无窗口集成回归（真实 Qt/`uic.exe`：116 个包装类与注册接口、所有控件生成 `.ui` 后编译与实例化、StackedWidget/ScrollArea 的运行时子控件、真实 Designer 保存的嵌套示例）：
 
 ```powershell
@@ -257,7 +266,7 @@ uv run python scripts/check_designer_onefile.py
 | `ImportError: DLL load failed while importing ShadcnWidgetTools` | 找不到 `ShadcnWidgetTools.dll` 或 `shiboken6.abi3.dll`；确认 pyd 与库同版本，并让 `bootstrap.py` 找得到（`SHADCN_BINDING_DIR` / `SHADCN_INSTALL_DIR`） |
 | `module ... has no attribute ShadTimeline` | 绑定类表里没包含它，用完整类表重编（见第 2 节） |
 | 窗口内容区空白 | `ShadWindow` 必须用 `setCentralWidget(...)`，不能 `setLayout`；控件要保持被 C++ 侧拥有（绑定已用 `<define-ownership owner="c++"/>` 处理，改 typesystem 后必须重跑 configure，只 build 不生效） |
-| 属性名找不到 | 绑定保留 C++ 命名：`getThemeMode()` / `setValue()`，不是 `themeMode` |
+| 属性名找不到 | 绑定保留 C++ 访问器命名：`getThemeMode()` / `setValue()`；PySide6 不把 `Q_PROPERTY` 生成为 Python 同名属性，动态访问用 `obj.property("themeMode")` / `obj.setProperty("...", value)`，不能用 `obj.themeMode` 或 `obj.setThemeMode(...)` 猜描述符 |
 | 切页后立刻抓图是空白 | 页面要等一次绘制，延迟 ≥ 700ms 再 `grab()` |
 | 加页面后启动就崩 | 多半是 Python 侧新建的布局/控件没留引用，或 FlowLayout 先填控件后挂布局（见 8.6） |
 | 自己写的槽收到莫名 `False`（如 `setGeometry(bool)`） | 信号 `clicked(bool)` / `triggered(bool)` 会占掉第一个位置参数；用 `lambda _checked=False: …` 包一层，别让可选参数直接接 `checked` |
@@ -376,8 +385,8 @@ Nuitka onefile 成品位于 `dist/designer/shadcn-designer.exe`（约 30.5 MiB�
 
 ## 13. 每日上游检查、编译、测试与发布
 
-[每日上游发布工作流](.github/workflows/upstream-release.yml) 在每天 UTC 20:00（北京时间次日 04:00）读取子模块上游 `origin main` 的 CMake 版本，也可在 Actions 页面手动触发。**上游版本更高，或当前版本尚未发布 GitHub Release 时，会进入 Windows x64 构建**。同版本且已有 Release 时，上游 main 的新提交只更新子模块 gitlink 并提交推送，不重编已发布版本；无变化或本地版本更高才直接结束。发布前用内置令牌查询 `v<version>` Release：仅 HTTP 404 判为缺失，权限、服务、网络异常会失败而不会误判。新版本构建会同步 gitlink、三套包版本和锁文件，实际编译 C++ 库和 shiboken 绑定，依次运行七组回归，再生成库 wheel、内部验收用 Designer wheel 和便携 onefile。
+[每日上游发布工作流](.github/workflows/upstream-release.yml) 在每天 UTC 20:00（北京时间次日 04:00）读取子模块上游 `origin main` 的 CMake 版本，也可在 Actions 页面手动触发。**上游版本更高，或当前版本尚未发布 GitHub Release 时，会进入 Windows x64 构建**。同版本且已有 Release 时，上游 main 的新提交只更新子模块 gitlink 并提交推送，不重编已发布版本；无变化或本地版本更高才直接结束。发布前用内置令牌查询 `v<version>` Release：仅 HTTP 404 判为缺失，权限、服务、网络异常会失败而不会误判。新版本构建会同步 gitlink、三套包版本和锁文件，实际编译 C++ 库和 shiboken 绑定，依次运行八组回归（含成员级 API 审计的离线回归），再生成库 wheel、内部验收用 Designer wheel 和便携 onefile。构建产物先过成员级 API 审计，才进入打包和发布。
 
-隔离自检通过后，在新建 venv 中安装本次构建的 wheel、再次验证并写出 Release 说明。**GitHub Release 的二进制附件只有库 wheel 和 `shadcn-designer.exe`；`shadcn_designer` wheel 仅用于内部验收，不发布；`release-info.md` 是 Release 正文，不再作为下载附件。** 报告从**实际安装**的包计算：Wheel 章节列已绑定/未绑定的全部上游导出类及原因（只核对类是否存在，不逐项保证方法、重载或信号）；Designer 章节列已进入控件盒的类及分组、未生成的类及原因，区分「明确不注册」与「上游新增已绑定但尚未制作预览包装」，不会把遗漏写成排除，也不会因新包装缺口误拦库发布。计划未绑定成功、清单不一致、版本不符或缺少库 wheel/exe 则拦发布。
+隔离自检通过后，在新建 venv 中安装本次构建的 wheel，再次验证并运行 `--use-installed-runtime` 成员级审计，最后写出 Release 说明。**GitHub Release 的附件是库 wheel、`shadcn-designer.exe` 与逐项记录核对结果的 `binding-audit.json`；`shadcn_designer` wheel 仅用于内部验收，不发布；`release-info.md` 是 Release 正文，不再作为下载附件。** 报告从**实际安装**的包计算：Wheel 章节列已绑定/未绑定的全部上游导出类，并用成员级证据核对生成签名和 runtime：已绑定类内 3340/3340 项公开可调用成员、608/608 个属性、215/215 个信号、7/7 个字段；详情见 [发布自动化指南](docs/release-automation.md) 第 3.1 节。Designer 章节列已进入控件盒的类及分组、未生成的类及原因，区分「明确不注册」与「上游新增已绑定但尚未制作预览包装」，不会把遗漏写成排除，也不会因新包装缺口误拦库发布。计划未绑定成功、成员审计未通过、清单不一致、版本不符或缺少库 wheel/exe 则拦发布。
 
 决策分支、版本同步与仅更新子模块的提交规则、门禁、首次启用与重跑边界见 [每日上游发布自动化指南](docs/release-automation.md)。build job 只读且仅在所有检查通过后上传交接文件；prepare 只推送同步提交，publish 才创建 Release。若一次运行在构建或发布前失败，且仓库版本已经同步但没有 Release，重新触发工作流会补做编译、测试与发布，无需只依赖失败运行的 Re-run。

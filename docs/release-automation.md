@@ -52,6 +52,7 @@
    | 脚本 | 验证内容 |
    | --- | --- |
    | `check_release_automation.py` | 按版本、gitlink 与 GitHub Release 状态决定编译或仅跟踪、Release 查询错误处理、同步的原子性/幂等性/白名单、覆盖报告门禁（离线固定数据）、全新构建时类清单生成顺序及脚本编码 |
+   | `check_binding_member_audit.py` | 成员级审计的 shiboken 表解析、重载/形参与返回类型匹配、缺失与错型检测、已知缺口门禁、发布报告集成（离线固定数据） |
    | `check_package_version.py` | 上游 CMake、三套元数据、`__version__`、锁文件、已安装版本一致 |
    | `check_top_level_loading.py` | 顶层导入不预载、原生项按需加载、真实 Qt 控件构造与回调 |
    | `check_generated_bindings.py` | 本次生成绑定暴露的 API/属性与固定检查 |
@@ -61,36 +62,47 @@
 
    构建脚本把 C++ 库与绑定的配置/编译分别写成构建目录内的 ASCII `.cmd`，由 PowerShell 调用。每份批处理先 `call vcvars64.bat`、前置 Ninja，再显式传 `-DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.exe`，逐步检查 `errorlevel`；不依赖 `pwsh` 对整条带引号命令的转义，也不会在 runner 同时装有 MinGW 时把 Qt MSVC 库交给 GCC 编译和 MinGW ld 链接。脚本保留 UTF-8 BOM（Windows PowerShell 5.1 解析中文注释所需）。
 
+   绑定编好后，工作流还用 `uv run --no-sync --with libclang==18.1.1` 运行 [`audit_binding_members.py`](../scripts/audit_binding_members.py)。它用 libclang 读取本次编译所用的真实头文件，解析 shiboken 的签名/属性表和对应原生模块，再与运行时可访问性核对，输出 `build/binding-audit.json` 与 Markdown。门禁显式传 `--allow-known-gaps`，只允许已登记并逐项披露的缺口；未登记缺口、错型或元数据错误仍失败（不带该参数时，有已知缺口也会失败）。
+
 2. 生成公开的库 wheel 和内部验收用 Designer wheel。后者只供下面的隔离安装/覆盖报告使用，**不进入上传 artifact，也不是 GitHub Release 附件**。
 3. 由 [`build_designer_onefile.py`](../scripts/build_designer_onefile.py) 生成便携 `shadcn-designer.exe`，然后用 `check_designer_onefile.py` 校验 x64 GUI PE，在隔离宿主环境路径的运行中加载随包 PySide6/原生绑定、注册全部当前包装类，并确认退出后清理解包目录。
-4. 新建 `build/release-venv`，安装 `pyside6==6.10.1`、刚生成的库 wheel 和内部验收用 Designer wheel；用该环境的 Python 重跑顶层加载检查并生成报告。报告生成器核对导入路径位于该 venv、元数据版本一致，避免以源码目录导入冒充安装验收。
-5. 只暂存三个交接文件供 `actions/upload-artifact@v7` 传给 `publish`：库 wheel、onefile、自动生成的 `release-info.md`；必须恰有三个，且明确断言其中不能有 `shadcn_designer-*.whl`。
+4. 新建 `build/release-venv`，安装 `pyside6==6.10.1`、`libclang==18.1.1`、刚生成的库 wheel 和内部验收用 Designer wheel；用该环境的 Python 重跑顶层加载检查，再以 `--use-installed-runtime` 重跑成员级审计（结果写 `build/binding-audit-installed.json`），最后由报告生成器核对安装路径、元数据版本、原生模块哈希和成员审计门禁。这样安装后的 wheel 是实际被审计的对象，源码目录导入不能冒充安装验收。
+5. 只暂存四个交接文件供 `actions/upload-artifact@v7` 传给 `publish`：库 wheel、onefile、自动生成的 `release-info.md`、成员审计 JSON；必须恰有四个，且明确断言其中不能有 `shadcn_designer-*.whl`。
 
 本地可先单独运行不需要完整 Windows 构建的自动化单测和便携成品检查（其余构建后回归见 [README](../README.md) 第 6 节）：
 
 ```powershell
 uv run python scripts/check_release_automation.py
+uv run python scripts/check_binding_member_audit.py
+uv run --with libclang==18.1.1 python scripts/audit_binding_members.py --allow-known-gaps --output build/binding-audit.json --markdown build/binding-audit.md
 uv run --with nuitka==4.4.4 --with zstandard python scripts/build_designer_onefile.py
 uv run python scripts/check_designer_onefile.py
 ```
 
-`check_release_automation.py` 是离线单测，用模拟响应覆盖 Release 查询的 404、权限/服务错误和网络失败，不访问 GitHub API，也不能替代 GitHub 上的实际运行。
+`check_release_automation.py` 和 `check_binding_member_audit.py` 是离线单测；前者用模拟响应覆盖 Release 查询的 404、权限/服务错误和网络失败，后者用固定 wrapper 表和仿真元数据注入缺失/错型，不访问 GitHub API，也不能替代真实构建上的成员审计或 GitHub 上的实际运行。
 
 ## 3. Release 内容与实测覆盖报告
 
-`publish` 只在所有构建、测试、打包与安装验收通过后才运行，并具有创建 Release 的 `contents: write`；`prepare` 的写权限仅用于推送同步提交，`build` 只读。下载 artifact 后核对两种 wheel 数量：库 wheel 恰一份，`shadcn_designer-*.whl` 零份；交接目录恰三个文件。再次检查同名 tag/Release 不存在，然后 `gh release create` 创建 `v<version>`，目标是实际编译提交、标为 latest。
+`publish` 只在所有构建、测试、打包与安装验收通过后才运行，并具有创建 Release 的 `contents: write`；`prepare` 的写权限仅用于推送同步提交，`build` 只读。下载 artifact 后核对两种 wheel 数量：库 wheel 恰一份，`shadcn_designer-*.whl` 零份；交接目录恰四个文件。再次检查同名 tag/Release 不存在，然后 `gh release create` 创建 `v<version>`，目标是实际编译提交、标为 latest。
 
-- **GitHub Release 的二进制附件**：`shadcn-<version>-cp312-cp312-win_amd64.whl` 与 `shadcn-designer.exe`。
+- **GitHub Release 的附件**：`shadcn-<version>-cp312-cp312-win_amd64.whl`、`shadcn-designer.exe` 与机器可读的 `binding-audit.json`。后者记录每个成员的声明、wrapper 签名和逐项核对状态；不发布内部 Designer wheel。
 - **Release 正文**：自动生成的 `release-info.md`，通过 `--notes-file` 写入，不再重复作为下载附件。
 - 正常流程不会出现「当前版本 `1.8.5`、却已有 `v1.9.0` Release」；若仓库历史被回退或外部意外创建了同名 Release，`publish` 会拒绝覆盖或重传，不放宽为强制更新。
 
-[`gen_release_notes.py`](../scripts/gen_release_notes.py) 报告本次版本/上游 SHA/仓库提交、两个二进制附件的名称/大小/SHA-256，以及覆盖清单。报告自身是发布正文，无法在正文中自列自己的哈希。
+[`gen_release_notes.py`](../scripts/gen_release_notes.py) 报告本次版本/上游 SHA/仓库提交、库 wheel 与 onefile 的名称/大小/SHA-256，以及类级和成员级覆盖清单。报告自身是发布正文，无法在正文中自列自己的哈希。`--member-audit` 只接受已在隔离 venv 运行、`runtime_mode=installed`、原生模块哈希与生成 wrapper 一致的成员审计，并再次核对导出/绑定名单与头文件一致。
 
-### 3.1 Wheel：类级绑定覆盖
+### 3.1 Wheel：类级与成员级绑定覆盖
 
-- 扫描安装头文件带 `SHADCN_EXPORT` 的公开类，核对生成器计划清单、构建后原生模块的 `hasattr` 与安装类清单；列已绑定类名单和逐个未绑定原因。
-- **类级覆盖只核对『类名是否存在并可访问』，不逐项核对类内每个成员函数、重载、参数、Q_PROPERTY 或信号是否都已生成、可调用且行为正确。** 当前上游公开类 151 个、绑定 150 个；未绑定 `ShadFlowLayout` 的原因是基类 `QLayout` 的布局项所有权问题，Python 侧提供 `FlowLayout`。
+- 类级章节扫描安装头文件带 `SHADCN_EXPORT` 的公开类，核对生成器计划清单、构建后原生模块的 `hasattr` 与安装类清单；列已绑定类名单和逐个未绑定原因。当前上游公开类 151 个、绑定 150 个；未绑定 `ShadFlowLayout` 的原因是基类 `QLayout` 的布局项所有权问题，Python 侧提供 `FlowLayout`。类级检查本身只证明类名存在，不能代替下一节的成员证据。
 - 硬错误包括计划选中却没有绑定、运行时出现计划外类、未绑定且无明确原因、类清单与头文件不一致、安装/原生版本不一致。
+
+#### 3.1.1 成员级 API 审计
+
+- **声明侧**：以 libclang 实际解析本次编译所用头文件；构造/普通成员、访问级别、静态性、虚函数、删除声明、公开字段、`Q_PROPERTY` 的 READ/WRITE/NOTIFY 和 `Q_SIGNALS` 都从源码取得。析构不计作可调方法，已删除声明和不暴露的受保护成员单列，不算作公开缺口。
+- **生成侧**：读取 shiboken 实际生成的 `*_wrapper.cpp` 中未压缩的明文签名表与 `PropertyStrings`。同名重载逐签名匹配参数个数、参数名、可映射的参数类型、默认值有无、静态性与返回类型；不是按方法名去重计数。签名经过 Python 适配层或 shiboken 输出参数的条目单独列明，未获解释的缺失/错型进入待审并使门禁失败。
+- **运行时侧**：实际加载原生模块，核对已生成的方法/构造函数可调用、信号类属性与 Qt `metaObject` 元方法的名称及参数个数、属性能由 getter/setter 与 Qt 元数据访问。发布前又在隔离 venv 中只审计刚安装 wheel 运行时，报告必须标记 `installed`，运行时原生模块 SHA-256 必须与生成 wrapper 的产物一致。已知未绑定类和已知缺口要显式登记原因；不默许任何新的类/成员缺口。
+- **当前结果（1.8.6 本地构建实跑，非云端新版本运行）**：151 个上游公开类中 150 个已绑定；另有辅助类型 `ShadToastOptions` 1/1 可用。已绑定类内 3340 项公开可调用成员全部覆盖（原始生成 3334 + Python 回调适配 3 + 输出参数投影 3），未覆盖 0；Q_PROPERTY 608/608，Q_SIGNALS 215/215，字段 7/7。另有 3 项说明性受保护成员未生成。唯一登记的类级例外 `ShadFlowLayout` 的 15 个成员都不可调用，已逐项说明原因；未知类/成员缺口为 0。完整名单和每项声明/生成签名见发布附件 `binding-audit.json`。
+- **可访问性的边界**：PySide6 6.10.1 的 `Q_PROPERTY` 不生成 Python 类描述符，这是原生 Qt 绑定的通式；用 `getVariant()/setVariant()` 访问器或 `QObject.property("variant")`、`setProperty("variant", value)` 使用属性。审计核对签名结构、元数据和可访问性，**不是对每个重载的每个运行路径做行为测试**；行为正确性仍由真实控件回归、Designer/uic 验收与人工抽查覆盖。
 
 ### 3.2 Designer：注册覆盖与未生成清单
 

@@ -209,11 +209,19 @@ jobs:
       - name: Build C++ library and PySide6 binding
         shell: pwsh
         run: pwsh -File bindings/pyside6/build.ps1 -QtDir "$env:QT_ROOT_DIR" -PythonExe .venv/Scripts/python.exe
+      - name: Audit binding members against generated wrappers and installed headers
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 这里的 --allow-known-gaps 只放行已登记且仍逐项披露的缺口；
+          # 未登记的类/成员或元数据差异始终失败，不能把本步骤当作成功兜底。
+          uv run --no-sync --with libclang==18.1.1 python scripts/audit_binding_members.py \
+            --allow-known-gaps --output build/binding-audit.json --markdown build/binding-audit.md
       - name: Run library, API, callback and Designer regressions
         shell: bash
         run: |
           set -euo pipefail
-          for check in check_release_automation.py check_package_version.py check_top_level_loading.py check_generated_bindings.py check_callback_adapters.py check_designer_integration.py check_package_split.py; do
+          for check in check_release_automation.py check_binding_member_audit.py check_package_version.py check_top_level_loading.py check_generated_bindings.py check_callback_adapters.py check_designer_integration.py check_package_split.py; do
             echo "::group::$check"
             .venv/Scripts/python.exe "scripts/$check"
             echo "::endgroup::"
@@ -240,14 +248,18 @@ jobs:
           $venvPython = (Resolve-Path "build/release-venv/Scripts/python.exe").Path
           $libraryWheel = (Get-ChildItem "dist/pywheel/shadcn-*.whl" | Select-Object -First 1).FullName
           $designerWheel = (Get-ChildItem "build/release-designer-wheel/shadcn_designer-*.whl" | Select-Object -First 1).FullName
-          uv pip install --python $venvPython "pyside6==6.10.1" $libraryWheel $designerWheel
+          uv pip install --python $venvPython "pyside6==6.10.1" "libclang==18.1.1" $libraryWheel $designerWheel
           & $venvPython scripts/check_top_level_loading.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $venvPython scripts/audit_binding_members.py --use-installed-runtime --allow-known-gaps \
+            --qt-dir "$env:QT_ROOT_DIR" --wrapper-dir build/pyside-binding \
+            --output build/binding-audit-installed.json --markdown build/binding-audit-installed.md
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Generate coverage gate and release notes from installed packages
         shell: pwsh
         run: |
           $venvPython = (Resolve-Path "build/release-venv/Scripts/python.exe").Path
-          & $venvPython scripts/gen_release_notes.py --require-installed --upstream-sha "${{ needs.prepare.outputs.upstream_sha }}" --repo-commit "${{ needs.prepare.outputs.commit }}" --output build/release-info.md
+          & $venvPython scripts/gen_release_notes.py --require-installed --member-audit build/binding-audit-installed.json --upstream-sha "${{ needs.prepare.outputs.upstream_sha }}" --repo-commit "${{ needs.prepare.outputs.commit }}" --output build/release-info.md
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "build/release-info.md")) { throw "Release notes missing" }
       - name: Stage verified release assets
@@ -257,9 +269,11 @@ jobs:
           Copy-Item "dist/pywheel/shadcn-*.whl" -Destination $staging.FullName
           Copy-Item "dist/designer/shadcn-designer.exe" -Destination $staging.FullName
           Copy-Item "build/release-info.md" -Destination $staging.FullName
+          Copy-Item -LiteralPath "build/binding-audit-installed.json" -Destination (Join-Path $staging.FullName "binding-audit.json")
           $files = @(Get-ChildItem $staging.FullName -File)
-          if ($files.Count -ne 3) { throw "Expected exactly three release files, got $($files.Count)" }
+          if ($files.Count -ne 4) { throw "Expected exactly four release files, got $($files.Count)" }
           if (@($files | Where-Object { $_.Name -like "shadcn_designer-*.whl" }).Count -ne 0) { throw "Designer wheel must not be staged" }
+          if (-not (Test-Path (Join-Path $staging.FullName "binding-audit.json"))) { throw "Member audit JSON missing" }
           Get-ChildItem $staging.FullName -File | Select-Object Name, Length
       - name: Upload verified release assets
         uses: actions/upload-artifact@v7
@@ -293,17 +307,18 @@ jobs:
           tag="v${VERSION}"
           test -f release-assets/release-info.md
           test -f release-assets/shadcn-designer.exe
+          test -f release-assets/binding-audit.json
           shopt -s nullglob
           library=(release-assets/shadcn-*.whl)
           designer_wheels=(release-assets/shadcn_designer-*.whl)
           test "${#library[@]}" -eq 1
           test "${#designer_wheels[@]}" -eq 0
-          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 3
+          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 4
           # 若外部已创建同名 release，宁可失败也不覆盖或重复上传。
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::Release $tag already exists; refusing to overwrite"
             exit 1
           fi
-          gh release create "$tag" "${library[0]}" release-assets/shadcn-designer.exe \
+          gh release create "$tag" "${library[0]}" release-assets/shadcn-designer.exe release-assets/binding-audit.json \
             --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "ShadcnWidgetTools ${tag}" \
             --notes-file release-assets/release-info.md --latest
