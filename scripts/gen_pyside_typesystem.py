@@ -20,6 +20,8 @@ import os
 import re
 import sys
 
+from gen_pyside_classlist import OPTIONAL_CLASSES
+
 ENCODINGS = ("utf-8", "gb18030", "latin-1")
 
 CLASS_RE = re.compile(r"(?:class|struct)\s+SHADCN_EXPORT\s+(\w+)\s*(?::\s*public\s+([\w:]+))?")
@@ -75,15 +77,31 @@ def read_text(path: str) -> str:
     return raw.decode("latin-1", "replace")
 
 
-def index_headers(header_dir: str):
+def _header_path(header_dirs, filename):
+    """定位公共头文件；--header-dir 可以带一个或多个可选的额外源码目录。"""
+    dirs = [header_dirs] if isinstance(header_dirs, str) else header_dirs
+    for directory in dirs:
+        path = os.path.join(directory, filename)
+        if os.path.isfile(path):
+            return path
+    return os.path.join(dirs[0], filename)
+
+
+def index_headers(header_dirs):
     classes = {}
-    for name in sorted(os.listdir(header_dir)):
-        if not name.endswith(".h"):
-            continue
-        path = os.path.join(header_dir, name)
-        text = read_text(path)
-        for cls, base in CLASS_RE.findall(text):
-            classes[cls] = (name, base)
+    dirs = [header_dirs] if isinstance(header_dirs, str) else header_dirs
+    for header_dir in dirs:
+        for name in sorted(os.listdir(header_dir)):
+            if not name.endswith(".h"):
+                continue
+            text = read_text(os.path.join(header_dir, name))
+            for cls, base in CLASS_RE.findall(text):
+                classes[cls] = (name, base)
+            # optional_bindings.json 登记的可选类没有 SHADCN_EXPORT；只识别清单里的真实定义。
+            for cls in OPTIONAL_CLASSES:
+                match = re.search(r"\bclass\s+" + re.escape(cls) + r"\s*:\s*public\s+(\w+)", text)
+                if match:
+                    classes[cls] = (name, match.group(1))
     return classes
 
 
@@ -141,7 +159,7 @@ def discover_structs(header_dir, class_names, classes):
     found = set()
     for cls in class_names:
         header = classes[cls][0]
-        text = read_text(os.path.join(header_dir, header))
+        text = read_text(_header_path(header_dir, header))
         found.update(STRUCT_RE.findall(text))
     return sorted(found)
 
@@ -212,7 +230,7 @@ def parse_ownership_rules(header_dir, class_names, classes, widgets):
     rules = {}
     for cls in class_names:
         header = classes[cls][0]
-        text = read_text(os.path.join(header_dir, header))
+        text = read_text(_header_path(header_dir, header))
         decl = re.search(r"class\s+SHADCN_EXPORT\s+%s\b" % re.escape(cls), text)
         if not decl:
             continue
@@ -235,6 +253,8 @@ def parse_ownership_rules(header_dir, class_names, classes, widgets):
 def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("--header-dir", required=True, help="安装后的头文件目录")
+    parser.add_argument("--extra-header-dir", action="append", default=[],
+                        help="可选的头文件源码目录（例如未安装的 ShadSingleInstance.h）；可重复")
     parser.add_argument("--classes", nargs="*", default=[], help="要暴露的类名")
     parser.add_argument("--classes-file", default=None,
                         help="从文件读类名（每行一个或分号分隔），由 gen_pyside_classlist.py 生成")
@@ -249,7 +269,8 @@ def main(argv):
         sys.exit("必须给出 --classes 或 --classes-file")
     args.classes = sorted(set(args.classes))
 
-    classes = index_headers(args.header_dir)
+    header_dirs = [args.header_dir, *args.extra_header_dir]
+    classes = index_headers(header_dirs)
     missing = [c for c in args.classes if c not in classes]
     if missing:
         sys.exit("未在头文件中找到这些类: %s" % ", ".join(missing))
@@ -260,8 +281,8 @@ def main(argv):
     if icons:
         print("图标: %s::%s 绑定 %d 个枚举值" % (icons[0], icons[1], icons[2]))
     widgets = widget_class_set(classes)
-    structs = discover_structs(args.header_dir, args.classes, classes)
-    ownership = parse_ownership_rules(args.header_dir, args.classes, classes, widgets)
+    structs = discover_structs(header_dirs, args.classes, classes)
+    ownership = parse_ownership_rules(header_dirs, args.classes, classes, widgets)
 
     os.makedirs(args.out_dir, exist_ok=True)
 

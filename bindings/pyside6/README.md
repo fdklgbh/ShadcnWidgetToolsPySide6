@@ -32,8 +32,7 @@
 pwsh -File bindings\pyside6\build.ps1 -QtDir D:\Qt\6.10.1\msvc2022_64 -PythonExe d:\miniforge3\python.exe
 ```
 
-脚本会自动：用 `vswhere` 找 `vcvars64.bat` 与 Ninja → 编译并安装本库到 `install/pyside610`
-→ 用 `shiboken6_generator` 生成并编译绑定及回调适配扩展 → 打印 `build/pyside-binding/ShadcnWidgetTools.pyd` 的位置。
+脚本会自动：用 `vswhere` 找 `vcvars64.bat` 与 Ninja → 按 [可选绑定清单](optional_bindings.json) 开启相应 CMake 选项、编译并安装本库到 `install/pyside610`，同时保留可选静态库输出 → 把清单中的头目录与类名交给生成器，用 `shiboken6_generator` 生成并编译绑定及回调适配扩展，并把对应静态库链入主绑定 → 打印 `build/pyside-binding/ShadcnWidgetTools.pyd` 的位置。
 
 可用参数：
 
@@ -41,7 +40,7 @@ pwsh -File bindings\pyside6\build.ps1 -QtDir D:\Qt\6.10.1\msvc2022_64 -PythonExe
 | --- | --- |
 | `-QtDir` | Qt SDK 的 `msvc2022_64` 目录（必填，或用环境变量 `SHADCN_QT_DIR`） |
 | `-PythonExe` | 装有 PySide6 + shiboken6-generator 的 Python |
-| `-Classes` | 要暴露的类。默认 `auto`：扫描安装后的头文件自动收录全部可绑定类。也可传分号分隔的类名走手工白名单 |
+| `-Classes` | 要暴露的类。默认 `auto`：扫描安装头文件收录 150 个带导出宏的可绑定类，再纳入清单登记的独立类 `ShadSingleInstance`（共 151 个）。也可传分号分隔的类名走手工白名单；手写名单同样会补入清单登记的类 |
 | `-InstallDir` / `-LibBuildDir` / `-BindBuildDir` | 自定义输出目录 |
 
 ## 2. 手动编译（等价步骤）
@@ -182,6 +181,12 @@ v1.8.5 重建实测（`-Classes auto`）：类表的 150 个类全部进入 type
 
 
 `build.ps1 -Classes auto` 默认自动收录全部类；只有要缩小/手工指定白名单时才用 `-DSHADCN_PY_CLASSES`（经 `-Classes` 传入），然后重新 configure、编译绑定。
+
+### 5.1 可选绑定清单
+
+上游 1.8.6 的 `ShadSingleInstance` 位于 `shadcnwidgettools/ShadcnWidgetTools/SingleInstance`，不属于安装头目录，也没有 `SHADCN_EXPORT`。它的启用信息登记在 [optional_bindings.json](optional_bindings.json) 的 `modules` 数组中：`cmake_option` 是传 `=ON` 的开关，`header_dir` 相对子模块源码根，`library` 是构建目录 `lib/` 下的静态库基名（Debug 时追加 `debug_postfix`），`classes` 是要纳入生成、审计和发布统计的类名。`gen_pyside_classlist.load_optional_bindings()` 校验清单；`build.ps1` 读取同一份数据并传给 CMake 的通用列表 `SHADCN_PY_OPTIONAL_HEADER_DIRS` / `SHADCN_PY_OPTIONAL_LIBRARIES`，生成器和成员审计用 `OPTIONAL_CLASSES` / `OPTIONAL_BINDINGS`。
+
+因此新增同类静态库模块时，登记清单即可贯通构建、扫描、绑定链接、覆盖统计和审计，无需逐个改这些脚本。非可空指针的所有权、特殊回调或返回类型策略仍由生成器 / 回调适配层统一处理。该类没有 `QWidget` 基类，Designer 注册表不包含它。Python 用法与回归见根 [README](../../README.md) 第 2.1 节。
 
 ## 6. 注意事项
 

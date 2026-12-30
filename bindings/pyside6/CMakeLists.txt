@@ -23,6 +23,8 @@ set(SHADCN_PY_INSTALL_DIR "" CACHE PATH "ShadcnWidgetTools 安装前缀（含 in
 set(SHADCN_PY_CLASSES "ShadTheme;ShadButton;ShadCard;ShadBadge;ShadLabel;ShadSwitch" CACHE STRING "要暴露的类名列表")
 # 推荐：用 scripts/gen_pyside_classlist.py 扫描头文件生成清单后通过本变量传入，不再手写白名单
 set(SHADCN_PY_CLASSES_FILE "" CACHE FILEPATH "类名清单文件（gen_pyside_classlist.py 生成），优先于 SHADCN_PY_CLASSES")
+set(SHADCN_PY_OPTIONAL_HEADER_DIRS "" CACHE STRING "可选静态绑定模块的公开头文件目录列表（分号分隔，不随 core 安装）")
+set(SHADCN_PY_OPTIONAL_LIBRARIES "" CACHE STRING "与头文件目录一一对应的可选静态库列表（分号分隔）")
 
 if(NOT SHADCN_PY_INSTALL_DIR)
     message(FATAL_ERROR "必须指定 -DSHADCN_PY_INSTALL_DIR=<ShadcnWidgetTools 安装前缀>")
@@ -55,10 +57,30 @@ if(SHADCN_PY_CLASSES_FILE)
 else()
     set(SHADCN_PY_CLASS_ARGS --classes ${SHADCN_PY_CLASSES})
 endif()
+set(SHADCN_PY_EXTRA_HEADER_ARGS)
+set(SHADCN_PY_EXTRA_INCLUDE_ARGS)
+list(LENGTH SHADCN_PY_OPTIONAL_HEADER_DIRS optional_header_count)
+list(LENGTH SHADCN_PY_OPTIONAL_LIBRARIES optional_library_count)
+if(NOT optional_header_count EQUAL optional_library_count)
+    message(FATAL_ERROR "SHADCN_PY_OPTIONAL_HEADER_DIRS 与 SHADCN_PY_OPTIONAL_LIBRARIES 必须一一对应")
+endif()
+foreach(optional_header_dir IN LISTS SHADCN_PY_OPTIONAL_HEADER_DIRS)
+    if(NOT IS_DIRECTORY "${optional_header_dir}")
+        message(FATAL_ERROR "未找到可选绑定的头文件目录：${optional_header_dir}")
+    endif()
+    list(APPEND SHADCN_PY_EXTRA_HEADER_ARGS --extra-header-dir "${optional_header_dir}")
+    list(APPEND SHADCN_PY_EXTRA_INCLUDE_ARGS "-I${optional_header_dir}")
+endforeach()
+foreach(optional_library IN LISTS SHADCN_PY_OPTIONAL_LIBRARIES)
+    if(NOT EXISTS "${optional_library}")
+        message(FATAL_ERROR "未找到可选绑定的静态库：${optional_library}")
+    endif()
+endforeach()
 execute_process(
     COMMAND "${Python_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/gen_pyside_typesystem.py"
             --header-dir "${SHADCN_PY_HEADER_DIR}"
             --out-dir "${SHADCN_PY_GEN_DIR}"
+            ${SHADCN_PY_EXTRA_HEADER_ARGS}
             ${SHADCN_PY_CLASS_ARGS}
     RESULT_VARIABLE gen_result)
 if(NOT gen_result EQUAL 0)
@@ -99,9 +121,17 @@ shiboken_generator_create_binding(
         "-I${SHADCN_PY_GEN_DIR}"
         "-T${SHADCN_PY_GEN_DIR}"
         "-I${SHADCN_PY_HEADER_DIR}"
+        ${SHADCN_PY_EXTRA_INCLUDE_ARGS}
 )
-
 target_include_directories("${module_name}" PRIVATE "${SHADCN_PY_GEN_DIR}")
+# 可选 API 的头文件不在 core 安装树中；生成器、解析器和 C++ 编译器都需要它。
+# 按清单展开，不为某个可选模块写专用变量或分支。
+foreach(optional_header_dir IN LISTS SHADCN_PY_OPTIONAL_HEADER_DIRS)
+    target_include_directories("${module_name}" PRIVATE "${optional_header_dir}")
+endforeach()
+foreach(optional_library IN LISTS SHADCN_PY_OPTIONAL_LIBRARIES)
+    target_link_libraries("${module_name}" PRIVATE "${optional_library}")
+endforeach()
 target_link_libraries("${module_name}" PRIVATE Qt6::Widgets Qt6::Gui Qt6::Core)
 
 # 4) 绑定层回调适配：std::function 不能由通用 typesystem 翻译。这个很小的

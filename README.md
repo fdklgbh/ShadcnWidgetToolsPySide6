@@ -2,7 +2,7 @@
 
 用 [uv](https://docs.astral.sh/uv/) 管理的 PySide6 工程。界面上的每一个控件，都是**本项目自己的 C++ 控件库 ShadcnWidgetTools** 通过 shiboken6 绑定驱动的 —— 也就是说，这个工程是「把 ShadcnWidgetTools 转成 PySide6 项目」的参考实现。可复用库在 `src/shadcn/`，参考示例应用单独放在 `example/`，两者不混在同一个包；另有可选的 Qt Widgets Designer 插件工作区包 `designer/`（不进入 `shadcn` wheel，见第 12 节）。上游 C++ 源码位于 `shadcnwidgettools/` Git 子模块。
 
-`example/` 以 C++ 示例 `ShadcnWidgetToolsExample` 为蓝本，用 Python 重写了同一套主窗口、侧栏、面包屑、设置对话框，以及 109 个演示页（含 AI 助手；C++ 另有默认关闭的可选 Lua、Map 页，不在此列）。**原生组件库和 shiboken 绑定已用脚本从上游 v1.8.5 重建并打包；示例页仍以 v1.8.1 为基线**，两者不要混为一谈。
+`example/` 以 C++ 示例 `ShadcnWidgetToolsExample` 为蓝本，用 Python 重写了同一套主窗口、侧栏、面包屑、设置对话框，以及 109 个演示页（含 AI 助手；C++ 另有默认关闭的可选 Lua、Map 页，不在此列）。**原生组件库和 shiboken 绑定已用脚本从上游 v1.8.6 重建并打包；示例页仍以 v1.8.1 为基线**，两者不要混为一谈。
 
 | 首页 | 主题 |
 | --- | --- |
@@ -28,13 +28,13 @@
 
 | 项 | 值 |
 | --- | --- |
-| 控件库 / 绑定 | ShadcnWidgetTools **1.8.5**（从上游 `59845fa` 重新生成、编译并打包） |
-| Python 包版本 | **1.8.5**，与子模块 C++ `project(... VERSION ...)` 一致；侧栏版本也取自包版本 |
+| 控件库 / 绑定 | ShadcnWidgetTools **1.8.6**（从上游 `993f9ef` 重新生成、编译并打包，启用单实例库） |
+| Python 包版本 | **1.8.6**，与子模块 C++ `project(... VERSION ...)` 一致；侧栏版本也取自包版本 |
 | 示例页面基线 | **1.8.1** 的 C++ 示例（109 页） |
 | 页面数 | 109（开始 4 + 按钮与操作 9 + 数据录入 26 + 数据展示 38 + 反馈 10 + 浮层与窗口 11 + 导航与布局 11） |
 | 与当前 C++ 示例的差异 | v1.8.2–v1.8.5 对 42 个示例页的改动尚未搬到 Python；组件新 API 已随绑定可用。Lua/Map 未移植；其余细节见第 8 节 |
 | 发行内容 | `shadcn` wheel 只含可复用库与原生绑定；`example/` 的窗口、页面和译文表**不进入 wheel** |
-| 可选 Designer 插件 | 独立工作区包 `shadcn-designer` 1.8.5，向 Qt Widgets Designer 窗口部件盒注册 116 个可预览控件（7 组），另 34 个类明确排除；见 [Designer 插件指南](docs/designer.md) |
+| 可选 Designer 插件 | 独立工作区包 `shadcn-designer` 1.8.6，向 Qt Widgets Designer 窗口部件盒注册 116 个可预览控件（7 组），另 34 个类明确排除；见 [Designer 插件指南](docs/designer.md) |
 
 「AI 助手」页通过 Qt Network 向所选服务商发出真实请求，支持 OpenAI 兼容格式、Claude 和 DeepSeek 的 SSE 流式回复。三个服务商的地址、模型、推理强度和 Key 分别保存在页面内存中，Key 不会写入磁盘；也可以在启动前分别用 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY` 环境变量提供。
 
@@ -46,7 +46,7 @@
 | 编译器 | MSVC 2022（Visual Studio 或 Build Tools，需 C++ x64 工具链） |
 | Qt SDK | **6.10.1 msvc2022_64**（必须与 PySide6 的 Qt 版本完全一致） |
 | Python | 3.12（uv 会按 `.python-version` 自动准备） |
-| Git 子模块 | `shadcnwidgettools/`，固定在 v1.8.5（`59845fa`）；克隆后执行 `git submodule update --init --recursive` |
+| Git 子模块 | `shadcnwidgettools/`，固定在 v1.8.6（`993f9ef`）；克隆后执行 `git submodule update --init --recursive` |
 | 绑定 | `ShadcnWidgetTools.pyd` + `_shadcn_callbacks.pyd`（需自己编译一次，见下节） |
 
 为什么必须自备 Qt SDK：PySide6 的 wheel 里只有 `Qt6*.dll`，没有 `Qt6*.lib`、也没有 moc。要编译 C++ 库和 shiboken 绑定，必须有一份**同版本**的真实 Qt SDK；用 Qt 6.12 编出来的 DLL 会要求 6.12 运行时，和 PySide6 自带的 6.10.1 撞 ABI。
@@ -68,7 +68,7 @@ cd ShadcnWidgetToolsPySide6
 pwsh -File bindings/pyside6/build.ps1 -QtDir D:/Qt/6.10.1/msvc2022_64 -PythonExe .venv/Scripts/python.exe
 ```
 
-应用用到了 150 个可绑定类里的很大一部分（ShadTimeline / ShadSteps / ShadSegmented / ShadDescriptions / ShadDataTable 等）。`build.ps1` 现在默认自动扫描头文件、收录全部 150 个类；若要手工指定，完整类表见 `install/pyside610/classes.txt`，形式是：
+应用用到了 150 个可绑定类里的很大一部分（ShadTimeline / ShadSteps / ShadSegmented / ShadDescriptions / ShadDataTable 等）。默认构建扫描安装头目录，收录 150 个带 `SHADCN_EXPORT` 的可绑定类。安装在别处的可选模块统一登记在 [可选绑定清单](bindings/pyside6/optional_bindings.json)（CMake 选项、头目录、静态库和类名）；`build.ps1`、生成器和审计都从这份清单读取，不必逐个修改脚本。本次登记的是单实例库。若要手工指定，完整类表见 `install/pyside610/classes.txt`（151 个类），形式是：
 
 ```powershell
 pwsh -File bindings/pyside6/build.ps1 ^
@@ -80,9 +80,32 @@ pwsh -File bindings/pyside6/build.ps1 ^
 
 默认产物：`build/pyside-binding/{ShadcnWidgetTools.pyd, _shadcn_callbacks.pyd}`（上面手写 `-BindBuildDir` 的示例则写到指定目录），库安装到 `install/pyside610/`。
 
-通用生成器不翻译 `std::function`，因此构建同时编一个很窄的 C++ 适配扩展 `_shadcn_callbacks.pyd`，`bootstrap.load()` 会自动装上四类 Python 可调用入口：`ShadDataTable.setRowDetailFactory(factory)`、`ShadDatePicker.addPreset(text, resolver)`、`ShadTabView.setDetachHandler(handler)` 和 `ShadToastOptions.onAction`。C++ 组件核心保持上游 v1.8.5 原样，没有为此修改；如果直接 `import ShadcnWidgetTools` 而不经 `bootstrap.load()`，需自行调用 `shadcn.callbacks.install(Shad)`。
+通用生成器不翻译 `std::function`，因此构建同时编一个很窄的 C++ 适配扩展 `_shadcn_callbacks.pyd`，`bootstrap.load()` 会自动装上四类 Python 可调用入口：`ShadDataTable.setRowDetailFactory(factory)`、`ShadDatePicker.addPreset(text, resolver)`、`ShadTabView.setDetachHandler(handler)` 和 `ShadToastOptions.onAction`。C++ 组件核心保持上游原样，没有为此修改；如果直接 `import ShadcnWidgetTools` 而不经 `bootstrap.load()`，需自行调用 `shadcn.callbacks.install(Shad)`。
 
 v1.8.5 的重建结果、11 组新 API 与 4 组回调适配回归、接口用法与测试边界，以及示例页未同步的范围，见 [组件绑定重建记录](docs/generated-bindings.md)。
+
+### 2.1 单实例应用（ShadSingleInstance）
+
+上游 1.8.6 的 `ShadSingleInstance` 是可选静态库，原构建默认关闭且不安装。本地 [可选绑定清单](bindings/pyside6/optional_bindings.json) 登记了它的构建选项、头文件目录、静态库与类名：`build.ps1` 据此传 `-DSHADCN_BUILD_SINGLE_INSTANCE=ON`，把编译出的 `ShadcnWidgetToolsSingleInstance.lib` 直接链进主绑定，并从子模块中的 `ShadcnWidgetTools/SingleInstance/ShadSingleInstance.h` 生成声明；不改子模块、不复制实现。主模块构建后可在普通 Python 进程里使用：
+
+```python
+import sys
+from PySide6.QtWidgets import QApplication, QMainWindow
+from shadcn import ShadSingleInstance
+
+app = QApplication(sys.argv)
+instance = ShadSingleInstance("my-desktop-app")  # 保持对象存活到进程退出
+if not instance.isPrimary():
+    instance.sendMessage(b"activate")  # 次实例通知首实例；返回值表示是否送达
+    raise SystemExit(0)
+window = QMainWindow()
+instance.setActivationWindow(window)  # 只引用，不接管窗口所有权
+instance.messageReceived.connect(lambda payload: window.show())
+window.show()
+raise SystemExit(app.exec())
+```
+
+消息为 `bytes`/`QByteArray`，单条上限 16 MiB，`sendMessage` 默认最多等待 5 秒。首实例收到消息会恢复、抬升并激活已设置的窗口，再发出 `messageReceived`；典型重跑通过次实例的 `sendMessage(b"")` 唤回首实例。锁和应用内通信按名称、用户与登录会话隔离；同一用户会话触发，跨用户或跨会话不是广播机制。它不是 `QWidget`，因此不进入 Designer 控件盒。行为回归见 `scripts/check_single_instance.py`（真实独立子进程、二进制消息、窗口恢复、释放后重新获锁）。
 
 ## 3. 运行
 
@@ -241,11 +264,17 @@ uv run python scripts/check_release_automation.py
 成员级 API 审计及其离线回归。审计用 libclang 解析真实头文件，并核对 shiboken wrapper 签名/属性表与实际运行时（不是只数同名类）：
 
 ```powershell
-uv run --with libclang==18.1.1 python scripts/audit_binding_members.py --allow-known-gaps --output build/binding-audit.json --markdown build/binding-audit.md
+uv run --with libclang==18.1.1 python scripts/audit_binding_members.py --allow-known-gaps --extra-header-dir shadcnwidgettools/ShadcnWidgetTools/SingleInstance --output build/binding-audit.json --markdown build/binding-audit.md
 uv run python scripts/check_binding_member_audit.py
 ```
 
-`--allow-known-gaps` 只允许已登记并披露的类级/成员缺口；未登记缺口、形参/返回类型错配、属性或信号不一致仍返回非零。省略该参数时，即使只有已登记缺口也会失败。当前本地实跑覆盖 150 个已绑定类内 3340/3340 项公开可调用成员、608/608 个 Q_PROPERTY、215/215 个信号；唯一整类例外是 `ShadFlowLayout`（15 项，基类 QLayout 无法安全绑定，使用 Python `FlowLayout`）。审计证明签名、元数据与可访问性，不等于每个路径的行为测试；完整范围见 [发布自动化指南](docs/release-automation.md) 第 3.1.1 节。
+`--allow-known-gaps` 只允许已登记并披露的类级/成员缺口；未登记缺口、形参/返回类型错配、属性或信号不一致仍返回非零。省略该参数时，即使只有已登记缺口也会失败。当前本地实跑覆盖 150 个导出类加显式绑定的 `ShadSingleInstance`，共 3346/3346 项公开可调用成员、608/608 个 Q_PROPERTY、216/216 个信号、7/7 个公开字段；`ShadSingleInstance` 不计入导出类分母。唯一整类例外是 `ShadFlowLayout`（15 项，基类 QLayout 无法安全绑定，使用 Python `FlowLayout`）。审计证明签名、元数据与可访问性，不等于每个路径的行为测试；完整范围见 [发布自动化指南](docs/release-automation.md) 第 3.1.1 节。
+
+单实例绑定行为回归（子进程与首实例通信、隐藏窗口恢复、二进制/NUL 消息、释放后重新获锁）；发布工作流也会运行同一脚本：
+
+```powershell
+uv run python scripts/check_single_instance.py
+```
 
 Designer 插件的无窗口集成回归（真实 Qt/`uic.exe`：116 个包装类与注册接口、所有控件生成 `.ui` 后编译与实例化、StackedWidget/ScrollArea 的运行时子控件、真实 Designer 保存的嵌套示例）：
 
@@ -325,21 +354,21 @@ C++ 示例把界面文字写成 `tr()`，用 `.qm` 翻译，切语言时 `Exampl
 
 ```powershell
 uv build --wheel --out-dir dist/pywheel
-# → dist/pywheel/shadcn-1.8.5-cp312-cp312-win_amd64.whl   (约 5.1 MB)
-pip install dist/pywheel/shadcn-1.8.5-cp312-cp312-win_amd64.whl
+# → dist/pywheel/shadcn-1.8.6-cp312-cp312-win_amd64.whl   (约 4.0 MiB)
+pip install dist/pywheel/shadcn-1.8.6-cp312-cp312-win_amd64.whl
 ```
 
 wheel 只含可复用库 `shadcn` 与原生绑定，**不含 `example/` 的窗口、109 个页面或译文表**，也不再提供控制台命令。安装后可以在自己的程序里 `import shadcn` 或使用 `shadcn.navigation`；运行参考示例要在仓库根目录执行 `uv run example`。
 
-Python 包发行版本跟随子模块 `shadcnwidgettools/CMakeLists.txt` 中的 C++ 项目版本号，当前为 **1.8.5**：`pyproject.toml`、`shadcn.__version__`、wheel 元数据、`uv.lock` 和侧栏显示的 `APP_VERSION` 保持一致。升级子模块后用 `uv run python scripts/check_package_version.py` 检查；版本不一致时，wheel 后端也会拒绝打包。
+Python 包发行版本跟随子模块 `shadcnwidgettools/CMakeLists.txt` 中的 C++ 项目版本号，当前为 **1.8.6**：`pyproject.toml`、`shadcn.__version__`、wheel 元数据、`uv.lock` 和侧栏显示的 `APP_VERSION` 保持一致。升级子模块后用 `uv run python scripts/check_package_version.py` 检查；版本不一致时，wheel 后端也会拒绝打包。
 
 安装后直接导入库即可用：**不需要** `SHADCN_BINDING_DIR` / `SHADCN_INSTALL_DIR`，不需要 Qt SDK，也不需要仓库目录。wheel 里带这些：
 
 | 内容 | 说明 |
 | --- | --- |
 | `shadcn/**.py` | 5 个库模块：`__init__.py`、`bootstrap.py`、`callbacks.py`、`flow_layout.py`、`navigation.py` |
-| `shadcn/_native/ShadcnWidgetTools.pyd` | shiboken 绑定模块（v1.8.5，约 7.7 MB） |
-| `shadcn/_native/ShadcnWidgetTools.dll` | C++ 组件库（v1.8.5，约 6.9 MB） |
+| `shadcn/_native/ShadcnWidgetTools.pyd` | shiboken 绑定模块（v1.8.6，约 3.9 MiB），内含链接进来的单实例静态库绑定 |
+| `shadcn/_native/ShadcnWidgetTools.dll` | C++ 组件库（v1.8.6，约 6.6 MiB） |
 | `shadcn/_native/_shadcn_callbacks.pyd` | 四类 `std::function` 的窄 C++ 适配扩展（约 24 KB），由 `bootstrap.load()` 配套安装 |
 
 wheel 标签是 `cp312-cp312-win_amd64`、`Root-Is-Purelib: false`：它含二进制，只对 CPython 3.12 + Windows x64 有效，装到别处 pip 会直接拒绝。Qt 本身不打进去，靠 `Requires-Dist: pyside6==6.10.1` 精确钉版本（绑定是用 6.10.1 的头文件编的，换版本就 ABI 崩）。
@@ -379,14 +408,14 @@ uv run --with nuitka==4.4.4 --with zstandard python scripts/build_designer_onefi
 uv run python scripts/check_designer_onefile.py
 ```
 
-Nuitka onefile 成品位于 `dist/designer/shadcn-designer.exe`（约 30.5 MiB，Git 忽略）：Nuitka 只编译小型启动器，exe 内嵌的是最小 CPython + Qt Widgets/PySide6/原生绑定便携运行时，不依赖本机 `.venv`、`uv` 或源码目录。构建脚本会先验证便携运行时能导入 116 个控件的注册表；打包细节、临时目录要求与本机实测验收入口见 [Designer 插件指南](docs/designer.md) 第 6.2 节。
+Nuitka onefile 成品位于 `dist/designer/shadcn-designer.exe`（约 29.9 MiB，Git 忽略）：Nuitka 只编译小型启动器，exe 内嵌的是最小 CPython + Qt Widgets/PySide6/原生绑定便携运行时，不依赖本机 `.venv`、`uv` 或源码目录。构建脚本会先验证便携运行时能导入 116 个控件的注册表；打包细节、临时目录要求与本机实测验收入口见 [Designer 插件指南](docs/designer.md) 第 6.2 节。
 
 真实 Designer GUI 拖放的验收证据、边界及打包清单见 [Designer 插件指南](docs/designer.md)；其中自动化回归覆盖 116 个包装类/注册接口与真实 `uic.exe` 运行时，真实 GUI 的嵌套结果固化为 [designer-nested.ui](docs/examples/designer-nested.ui)。
 
 ## 13. 每日上游检查、编译、测试与发布
 
-[每日上游发布工作流](.github/workflows/upstream-release.yml) 在每天 UTC 20:00（北京时间次日 04:00）读取子模块上游 `origin main` 的 CMake 版本，也可在 Actions 页面手动触发。**上游版本更高，或当前版本尚未发布 GitHub Release 时，会进入 Windows x64 构建**。同版本且已有 Release 时，上游 main 的新提交只更新子模块 gitlink 并提交推送，不重编已发布版本；无变化或本地版本更高才直接结束。发布前用内置令牌查询 `v<version>` Release：仅 HTTP 404 判为缺失，权限、服务、网络异常会失败而不会误判。新版本构建会同步 gitlink、三套包版本和锁文件，实际编译 C++ 库和 shiboken 绑定，依次运行八组回归（含成员级 API 审计的离线回归），再生成库 wheel、内部验收用 Designer wheel 和便携 onefile。构建产物先过成员级 API 审计，才进入打包和发布。
+[每日上游发布工作流](.github/workflows/upstream-release.yml) 在每天 UTC 20:00（北京时间次日 04:00）读取子模块上游 `origin main` 的 CMake 版本，也可在 Actions 页面手动触发。**上游版本更高，或当前版本尚未发布 GitHub Release 时，会进入 Windows x64 构建**。同版本且已有 Release 时，上游 main 的新提交只更新子模块 gitlink 并提交推送，不重编已发布版本；无变化或本地版本更高才直接结束。发布前用内置令牌查询 `v<version>` Release：仅 HTTP 404 判为缺失，权限、服务、网络异常会失败而不会误判。新版本构建会同步 gitlink、三套包版本和锁文件，实际编译 C++ 库和 shiboken 绑定，依次运行九组回归（含成员级 API 审计的离线回归），再生成库 wheel、内部验收用 Designer wheel 和便携 onefile。构建产物先过成员级 API 审计，才进入打包和发布。
 
-隔离自检通过后，在新建 venv 中安装本次构建的 wheel，再次验证并运行 `--use-installed-runtime` 成员级审计，最后写出 Release 说明。**GitHub Release 的附件是库 wheel、`shadcn-designer.exe` 与逐项记录核对结果的 `binding-audit.json`；`shadcn_designer` wheel 仅用于内部验收，不发布；`release-info.md` 是 Release 正文，不再作为下载附件。** 报告从**实际安装**的包计算：Wheel 章节列已绑定/未绑定的全部上游导出类，并用成员级证据核对生成签名和 runtime：已绑定类内 3340/3340 项公开可调用成员、608/608 个属性、215/215 个信号、7/7 个字段；详情见 [发布自动化指南](docs/release-automation.md) 第 3.1 节。Designer 章节列已进入控件盒的类及分组、未生成的类及原因，区分「明确不注册」与「上游新增已绑定但尚未制作预览包装」，不会把遗漏写成排除，也不会因新包装缺口误拦库发布。计划未绑定成功、成员审计未通过、清单不一致、版本不符或缺少库 wheel/exe 则拦发布。
+隔离自检通过后，在新建 venv 中安装本次构建的 wheel，再次验证并运行 `--use-installed-runtime` 成员级审计，最后写出 Release 说明。**GitHub Release 的附件是库 wheel、`shadcn-designer.exe` 与逐项记录核对结果的 `binding-audit.json`；`shadcn_designer` wheel 仅用于内部验收，不发布；`release-info.md` 是 Release 正文，不再作为下载附件。** 报告从**实际安装**的包计算：Wheel 章节列已绑定/未绑定的全部上游导出类，并用成员级证据核对生成签名和 runtime：运行时已绑定的 151 个类（含显式绑定的 `ShadSingleInstance`）内 3346/3346 项公开可调用成员、608/608 个属性、216/216 个信号、7/7 个字段；详情见 [发布自动化指南](docs/release-automation.md) 第 3.1 节。Designer 章节列已进入控件盒的类及分组、未生成的类及原因，区分「明确不注册」与「上游新增已绑定但尚未制作预览包装」，不会把遗漏写成排除，也不会因新包装缺口误拦库发布。计划未绑定成功、成员审计未通过、清单不一致、版本不符或缺少库 wheel/exe 则拦发布。
 
 决策分支、版本同步与仅更新子模块的提交规则、门禁、首次启用与重跑边界见 [每日上游发布自动化指南](docs/release-automation.md)。build job 只读且仅在所有检查通过后上传交接文件；prepare 只推送同步提交，publish 才创建 Release。若一次运行在构建或发布前失败，且仓库版本已经同步但没有 Release，重新触发工作流会补做编译、测试与发布，无需只依赖失败运行的 Re-run。

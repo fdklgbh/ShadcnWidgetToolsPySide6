@@ -11,11 +11,53 @@
     -DSHADCN_PY_CLASSES_FILE=<文件>
 """
 import argparse
+import json
 import os
 import re
 import sys
 
 CLASS_RE = re.compile(r"(?:class|struct)\s+SHADCN_(?:LUA_|MAP_)?EXPORT\s+(\w+)(?:\s*:\s*public\s+([\w:]+))?")
+
+# 上游少数可选 API 是独立静态库，没有 SHADCN_EXPORT，也不会被 CMake 安装。
+# 它们的启用选项、源码目录、库名和要绑定的类只在 optional_bindings.json 登记一次；
+# 构建脚本和生成/审计脚本共用这份清单。仍只按清单里的类名识别，避免把私有
+# 实现类或前向声明扫进来。
+OPTIONAL_MANIFEST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                 "bindings", "pyside6", "optional_bindings.json")
+
+
+def load_optional_bindings(path=OPTIONAL_MANIFEST):
+    """Return validated optional-module entries from the shared manifest."""
+    with open(path, encoding="utf-8") as stream:
+        data = json.load(stream)
+    if not isinstance(data, dict) or data.get("schema") != 1 or not isinstance(data.get("modules"), list):
+        raise ValueError("optional_bindings.json: expected schema 1 with a modules array")
+    entries = []
+    seen = set()
+    for raw in data["modules"]:
+        if not isinstance(raw, dict):
+            raise ValueError("optional_bindings.json: each module must be an object")
+        for key in ("cmake_option", "header_dir", "library"):
+            if not isinstance(raw.get(key), str) or not raw[key]:
+                raise ValueError("optional_bindings.json: missing string field %s" % key)
+        if not re.fullmatch(r"[A-Za-z0-9_]+", raw["cmake_option"]):
+            raise ValueError("optional_bindings.json: invalid cmake_option %r" % raw["cmake_option"])
+        normalized = os.path.normpath(raw["header_dir"])
+        if os.path.isabs(normalized) or normalized == ".." or normalized.startswith(".." + os.sep):
+            raise ValueError("optional_bindings.json: header_dir must stay inside the upstream source tree")
+        classes = raw.get("classes")
+        if not isinstance(classes, list) or not classes or not all(isinstance(c, str) and re.fullmatch(r"\w+", c) for c in classes):
+            raise ValueError("optional_bindings.json: classes must be a non-empty list of class names")
+        duplicate = next((c for c in classes if c in seen), None)
+        if duplicate:
+            raise ValueError("optional_bindings.json: duplicate optional class %s" % duplicate)
+        seen.update(classes)
+        entries.append({**raw, "header_dir": normalized, "classes": tuple(classes)})
+    return tuple(entries)
+
+
+OPTIONAL_BINDINGS = load_optional_bindings()
+OPTIONAL_CLASSES = tuple(name for entry in OPTIONAL_BINDINGS for name in entry["classes"])
 
 # QLayout 子类自动跳过：shiboken 会为 addItem(QLayoutItem*)/itemAt()/takeAt() 生成
 # addLayoutOwnership(...) 调用，而该助手只存在于 PySide6 自己的构建树（不随 SDK 分发），
@@ -47,13 +89,18 @@ def scan(header_dirs, exclude):
             for entry in sorted(files):
                 if not entry.endswith(".h"):
                     continue
-                for name, base in CLASS_RE.findall(read_text(os.path.join(current, entry))):
+                text = read_text(os.path.join(current, entry))
+                for name, base in CLASS_RE.findall(text):
                     if exclude and re.search(exclude, name):
                         continue
                     if base in UNBINDABLE_BASES:
                         skipped[name] = base
                         continue
                     names[name] = os.path.relpath(os.path.join(current, entry), header_dir)
+                for name in OPTIONAL_CLASSES:
+                    match = re.search(r"\bclass\s+" + re.escape(name) + r"\s*:\s*public\s+(\w+)", text)
+                    if match and not (exclude and re.search(exclude, name)):
+                        names[name] = os.path.relpath(os.path.join(current, entry), header_dir)
     if skipped:
         print("跳过 %d 个无法绑定的类（基类 %s）: %s"
               % (len(skipped), "/".join(sorted(UNBINDABLE_BASES)), ", ".join(sorted(skipped))),

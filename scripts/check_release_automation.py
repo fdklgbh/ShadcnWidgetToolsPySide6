@@ -2,6 +2,7 @@
 """发布自动化脚本的无网络回归：版本同步、覆盖分类和报告门禁。"""
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -218,6 +219,23 @@ def check_coverage_gate() -> None:
         text = notes.render_markdown(baseline, [artifact], upstream_sha="a" * 40, repo_commit="b" * 40, isolated=True)
         for expected in ("`GoodWidget`", "`ExcludedWidget`", "仅供测试的排除原因", "覆盖校验：**通过**", "`sample.whl`"):
             assert expected in text, expected
+        assert baseline["standalone_bound"] == []
+        optional_classes = root / "classes-optional.txt"
+        _write(optional_classes, classes.read_text(encoding="utf-8") + "ShadSingleInstance\n")
+        optional = _collect(headers, optional_classes, ["GoodWidget", "ExcludedWidget", "ShadSingleInstance"],
+                            [("GoodWidget", "Shadcn - 测试")], {"ExcludedWidget": "仅供测试的排除原因"})
+        assert optional["errors"] == [], optional["errors"]
+        assert optional["standalone_bound"] == ["ShadSingleInstance"]
+        assert optional["bound"] == baseline["bound"], "非导出独立类不得混进导出绑定的分母"
+        optional_text = notes.render_markdown(optional, [], upstream_sha="a" * 40, repo_commit="b" * 40, isolated=False)
+        assert "另显式绑定的非 `SHADCN_EXPORT` 独立类：**1** 个" in optional_text
+        assert optional_text.count("`ShadSingleInstance`") >= 1
+        missing_optional = _collect(headers, optional_classes, ["GoodWidget", "ExcludedWidget"],
+                                    [("GoodWidget", "Shadcn - 测试")], {"ExcludedWidget": "仅供测试的排除原因"})
+        assert any("ShadSingleInstance" in error for error in missing_optional["errors"]), "清单选了可选类但二进制没有时必须失败"
+        unexpected_optional = _collect(headers, classes, ["GoodWidget", "ExcludedWidget", "ShadSingleInstance"],
+                                       [("GoodWidget", "Shadcn - 测试")], {"ExcludedWidget": "仅供测试的排除原因"})
+        assert any("ShadSingleInstance" in error for error in unexpected_optional["errors"]), "二进制含可选类但清单未选时必须失败"
         assert "shadcn_designer-*.whl" not in text and "shadcn_designer wheel" not in text
         assert "`shadcn-designer.exe`" in text
         # 发布只挑库 wheel 和 onefile；遗留的 Designer wheel 即使在 dist 里也不能进入说明。
@@ -267,6 +285,24 @@ def check_fresh_build_script() -> None:
     binding = text.index("& $bindingBatch")
     assert library < classlist < binding, "auto 类清单必须在 C++ 库安装后、绑定构建前生成"
     assert '$classesFlag = "-DSHADCN_PY_CLASSES_FILE=" + $classesFile' in text
+    # 单实例只是 optional_bindings.json 的一项数据；构建脚本和 CMake 都只处理列表。
+    assert "optional_bindings.json" in text and "ConvertFrom-Json" in text
+    assert '"-D" + $optionalModule.cmake_option + "=ON"' in text
+    assert "__OPTIONAL_CMAKE_FLAGS__" in text
+    assert '"-DSHADCN_PY_OPTIONAL_HEADER_DIRS=__OPTIONAL_HEADER_DIRS__"' in text
+    assert '"-DSHADCN_PY_OPTIONAL_LIBRARIES=__OPTIONAL_LIBRARIES__"' in text
+    assert text.count("$optionalHeaderDirs") >= 3 and text.count("$optionalLibraries") >= 3
+    for hardcoded in ("SHADCN_BUILD_SINGLE_INSTANCE", "ShadSingleInstance", "ShadcnWidgetToolsSingleInstance"):
+        assert hardcoded not in text, "build.ps1 不应为单个可选类写死 " + hardcoded
+    cmake = (SCRIPTS.parent / "bindings/pyside6/CMakeLists.txt").read_text(encoding="utf-8")
+    assert "SHADCN_PY_OPTIONAL_HEADER_DIRS" in cmake and "SHADCN_PY_OPTIONAL_LIBRARIES" in cmake
+    assert "SINGLE_INSTANCE" not in cmake and "SingleInstance" not in cmake, "CMake 应按可选绑定列表展开"
+    manifest = json.loads((SCRIPTS.parent / "bindings/pyside6/optional_bindings.json").read_text(encoding="utf-8"))
+    entry = manifest["modules"][0]
+    assert entry["cmake_option"] == "SHADCN_BUILD_SINGLE_INSTANCE"
+    assert entry["header_dir"] == "ShadcnWidgetTools/SingleInstance"
+    assert entry["library"] == "ShadcnWidgetToolsSingleInstance" and entry["debug_postfix"] == "d"
+    assert entry["classes"] == ["ShadSingleInstance"]
     for variable in ("$libBatchText", "$bindingBatchText"):
         template = text.split(variable + " = @'\n", 1)[1].split("\n'@", 1)[0]
         assert 'call "__VCVARS__" >nul' in template and "if errorlevel 1 exit /b %errorlevel%" in template, variable

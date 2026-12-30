@@ -17,7 +17,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from gen_pyside_classlist import CLASS_RE  # noqa: E402
+from gen_pyside_classlist import CLASS_RE, OPTIONAL_BINDINGS, OPTIONAL_CLASSES  # noqa: E402
 
 Q_OBJECT_NOISE = {"metaObject", "qt_metacast", "qt_metacall", "tr", "qt_static_metacall", "qt_check_for_QGADGET_macro"}
 NATIVE_EVENT_RETURN = "bool"
@@ -304,7 +304,8 @@ def _property(tokens: list[Any]) -> dict[str, Any]:
     return prop
 
 
-def collect_declarations(header_dir: Path, qt_dir: Path, class_names: list[str]) -> dict[str, Any]:
+def collect_declarations(header_dir: Path, qt_dir: Path, class_names: list[str],
+                         extra_header_dirs: tuple[Path, ...] = ()) -> dict[str, Any]:
     """Parse one generated umbrella translation unit and return JSON-safe declarations."""
     try:
         import clang.cindex as cindex
@@ -312,7 +313,7 @@ def collect_declarations(header_dir: Path, qt_dir: Path, class_names: list[str])
         raise RuntimeError("member audit needs libclang Python bindings (uv run --with libclang==18.1.1)") from exc
     import ntpath
     import tempfile
-    headers = sorted(header_dir.glob("*.h"))
+    headers = sorted([*header_dir.glob("*.h"), *(p for directory in extra_header_dirs for p in directory.glob("*.h"))])
     wanted = set(class_names)
     exports = {name for header in headers for name, _base in CLASS_RE.findall(header.read_text(encoding="utf-8", errors="replace"))}
     # ShadToastOptions is an exported-by-use?  It is a plain struct without the
@@ -322,7 +323,7 @@ def collect_declarations(header_dir: Path, qt_dir: Path, class_names: list[str])
         umbrella = Path(tmp) / "all_headers.h"
         umbrella.write_text("\n".join('#include "%s"' % h.as_posix() for h in headers) + "\n", encoding="utf-8")
         args = ["-x", "c++", "-std=c++17", "-fms-extensions", "-fms-compatibility", "-fdelayed-template-parsing",
-                "-Wno-everything", "-I" + str(header_dir), "-I" + str(qt_dir)] + [
+                "-Wno-everything", "-I" + str(header_dir), *["-I" + str(p) for p in extra_header_dirs], "-I" + str(qt_dir)] + [
                 "-I" + str(p) for p in sorted(qt_dir.iterdir()) if p.is_dir()]
         translation = cindex.Index.create().parse(str(umbrella), args=args,
                                                    options=cindex.TranslationUnit.PARSE_SKIP_FUNCTION_BODIES)
@@ -463,6 +464,8 @@ KNOWN_UNBOUND_CLASSES: dict[str, str] = {
     "ShadFlowLayout": "基类 QLayout：shiboken 的布局项所有权问题；Python 侧提供 FlowLayout 替代",
 }
 # Classes excluded from Designer by the explicit catalogue, not binding errors.
+# ShadToastOptions 是默认可见的普通结构体。可选静态库的类（没有 SHADCN_EXPORT、
+# 不在安装头文件里）来自 optional_bindings.json，和普通 helper 分开登记。
 HELPER_TYPES = ("ShadToastOptions",)
 
 
@@ -860,11 +863,20 @@ def _class_summary(info: dict[str, Any]) -> dict[str, int]:
     return statuses
 
 
-def run_audit(header_dir: Path, qt_dir: Path, wrapper_dir: Path, use_installed_runtime: bool = False) -> dict[str, Any]:
+def run_audit(header_dir: Path, qt_dir: Path, wrapper_dir: Path, use_installed_runtime: bool = False,
+              extra_header_dirs: tuple[Path, ...] = ()) -> dict[str, Any]:
     header_dir = header_dir.resolve()
+    # 可选绑定清单同时是成员审计的输入：新增可选模块时不必再改 CLI/CI 参数。
+    manifest_dirs = tuple((ROOT / "shadcnwidgettools" / entry["header_dir"]).resolve()
+                          for entry in OPTIONAL_BINDINGS)
+    extra_header_dirs = tuple(dict.fromkeys(
+        path.resolve() for path in (*extra_header_dirs, *manifest_dirs)))
     wrapper_dir = wrapper_dir.resolve()
     if not header_dir.is_dir():
         raise RuntimeError(f"header directory not found: {header_dir}")
+    for extra_dir in extra_header_dirs:
+        if not extra_dir.is_dir():
+            raise RuntimeError(f"extra header directory not found: {extra_dir}")
     if (qt_dir / "include").is_dir():
         qt_dir = (qt_dir / "include").resolve()
     if not qt_dir.is_dir():
@@ -882,13 +894,13 @@ def run_audit(header_dir: Path, qt_dir: Path, wrapper_dir: Path, use_installed_r
                            f"{runtime_hash} != {wrapper_hash} (mode installed={use_installed_runtime})")
     shad = runtime["shad"]
     names = list(exports)
-    for helper in HELPER_TYPES:
+    for helper in (*HELPER_TYPES, *OPTIONAL_CLASSES):
         # A helper struct can be declared inside another exported widget's
         # header (ShadToastOptions lives in ShadToaster.h); the declaration
         # pass below resolves it by class name from the umbrella AST.
-        if hasattr(shad, helper):
+        if helper not in names and hasattr(shad, helper):
             names.append(helper)
-    declarations = collect_declarations(header_dir, qt_dir, names)
+    declarations = collect_declarations(header_dir, qt_dir, names, extra_header_dirs)
     if declarations["blocking_errors"]:
         raise RuntimeError("libclang errors in audited headers:\n" + "\n".join(declarations["blocking_errors"][:30]))
     wrappers: dict[str, dict[str, Any]] = {}
@@ -957,6 +969,7 @@ def run_audit(header_dir: Path, qt_dir: Path, wrapper_dir: Path, use_installed_r
                         totals["fields_failed"] or totals.get("missing_declaration", 0) or not totals["invariant_ok"])
     totals["hard_failure"] = hard_failure
     return {"format_version": 1, "headers": sorted(p.name for p in header_dir.glob("*.h")),
+            "extra_headers": sorted(p.name for directory in extra_header_dirs for p in directory.glob("*.h")),
             "wrapper_native_sha256": wrapper_hash, "runtime_native_sha256": runtime_hash,
             "runtime_mode": "installed" if use_installed_runtime else "generated-wrapper-dir",
             "totals": totals, "classes": classes, "libclang_external_diagnostics": declarations["diagnostic_errors"]}
@@ -1058,6 +1071,8 @@ def render_audit_markdown(report: dict[str, Any]) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--header-dir", type=Path, default=ROOT / "install/pyside610/include/ShadcnWidgetTools")
+    parser.add_argument("--extra-header-dir", type=Path, action="append", default=[],
+                        help="补充的公开头文件目录（可重复；optional_bindings.json 已自动加入其中）")
     parser.add_argument("--qt-dir", type=Path, default=Path(os.environ.get("QT_ROOT_DIR", "D:/qt/6.10.1/msvc2022_64")))
     parser.add_argument("--wrapper-dir", type=Path, default=ROOT / "build/pyside-binding",
                         help="shiboken 生成的 .cpp 与对应 native .pyd 所在目录")
@@ -1068,7 +1083,8 @@ def main() -> int:
                         help="允许已登记缺口放行并继续披露；任何未知缺口/元数据错误仍失败（发布 CI 不得默认静默）")
     args = parser.parse_args()
     try:
-        report = run_audit(args.header_dir, args.qt_dir, args.wrapper_dir, args.use_installed_runtime)
+        report = run_audit(args.header_dir, args.qt_dir, args.wrapper_dir, args.use_installed_runtime,
+                           tuple(args.extra_header_dir))
     except Exception as exc:
         print(f"成员级审计失败: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2

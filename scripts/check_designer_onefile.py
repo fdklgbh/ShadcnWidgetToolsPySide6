@@ -1,4 +1,4 @@
-"""验证 Nuitka onefile 成品：PE 架构、随包运行时导入和全部插件注册。
+"""验证 Nuitka onefile 成品：PE 架构、随包运行时与单实例绑定导入、全部插件注册。
 
 不代替真实 GUI 验收：脚本用成品自带的 --shadcn-self-check 参数启动无窗口探针，
 不给宿主 .venv / 源码 PYTHONPATH 留入口；真实拖放步骤见 docs/designer.md。
@@ -62,7 +62,7 @@ def check_self_contained_boot(path: Path) -> None:
         remaining = [p.name for p in temp_dir.iterdir()]
         # 探针的宿主无效路径指向本目录内部但不会创建；Nuitka 解包目录应已自行清理。
         assert not remaining, f"onefile 退出后残留了解包文件：{remaining}"
-        print(f"  隔离启动 + 随包 PySide6/原生控件 + 全部插件注册: PASS ({elapsed:.1f}s)")
+        print(f"  隔离启动 + 随包 PySide6/原生控件/ShadSingleInstance + 全部插件注册: PASS ({elapsed:.1f}s)")
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 

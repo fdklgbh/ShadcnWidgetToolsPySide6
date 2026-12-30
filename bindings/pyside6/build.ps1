@@ -42,6 +42,27 @@ $InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromP
 $LibBuildDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LibBuildDir)
 $BindBuildDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BindBuildDir)
 
+# ---- optional bindings: one manifest drives build + generators + audits ----
+# 头文件不在 core 安装树里的可选静态库从这里读取。新增可选模块只登记 JSON；
+# 不在本脚本或绑定源码里追加某个类的专用开关、目录变量或链接代码。
+$optionalManifest = Get-Content -LiteralPath (Join-Path $root "bindings\pyside6\optional_bindings.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($optionalManifest.schema -ne 1) { throw "optional_bindings.json: unsupported schema" }
+$optionalCMakeFlags = @()
+$optionalHeaderDirs = @()
+$optionalLibraries = @()
+foreach ($optionalModule in @($optionalManifest.modules)) {
+    if ($optionalModule.cmake_option -notmatch "^[A-Za-z0-9_]+$" -or $optionalModule.library -notmatch "^[A-Za-z0-9_.-]+$" -or -not $optionalModule.header_dir) {
+        throw "optional_bindings.json: invalid optional module entry"
+    }
+    $optionalCMakeFlags += ("-D" + $optionalModule.cmake_option + "=ON")
+    $optionalHeaderDir = Join-Path $cppSource $optionalModule.header_dir
+    if (-not (Test-Path -LiteralPath $optionalHeaderDir -PathType Container)) { throw "optional binding header directory not found: $optionalHeaderDir" }
+    $optionalHeaderDirs += $optionalHeaderDir
+    $debugPostfix = if ($BuildType -eq "Debug") { [string]$optionalModule.debug_postfix } else { "" }
+    $optionalLibraries += Join-Path $LibBuildDir ("lib\" + $optionalModule.library + $debugPostfix + ".lib")
+}
+$optionalCMakeFlagsText = $optionalCMakeFlags -join " "
+
 # ---- 1. locate MSVC toolchain ----
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 if (-not (Test-Path $vswhere)) {
@@ -88,14 +109,14 @@ $libBatchText = @'
 call "__VCVARS__" >nul
 if errorlevel 1 exit /b %errorlevel%
 set "PATH=__NINJA__;%PATH%"
-cmake -S "__SOURCE__" -B "__LIB_BUILD__" -G Ninja -DCMAKE_BUILD_TYPE=__BUILD_TYPE__ -DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.exe -DQT_SDK_DIR="__QT_DIR__" -DSHADCN_BUILD_EXAMPLE=OFF -DSHADCN_INSTALL=ON -DCMAKE_INSTALL_PREFIX="__INSTALL__"
+cmake -S "__SOURCE__" -B "__LIB_BUILD__" -G Ninja -DCMAKE_BUILD_TYPE=__BUILD_TYPE__ -DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.exe -DQT_SDK_DIR="__QT_DIR__" -DSHADCN_BUILD_EXAMPLE=OFF -DSHADCN_INSTALL=ON __OPTIONAL_CMAKE_FLAGS__ -DCMAKE_INSTALL_PREFIX="__INSTALL__"
 if errorlevel 1 exit /b %errorlevel%
 cmake --build "__LIB_BUILD__" --parallel
 if errorlevel 1 exit /b %errorlevel%
 cmake --install "__LIB_BUILD__"
 exit /b %errorlevel%
 '@
-$libBatchText = $libBatchText.Replace("__VCVARS__", $vcvars).Replace("__NINJA__", $ninjaDir).Replace("__SOURCE__", $cppSource).Replace("__LIB_BUILD__", $LibBuildDir).Replace("__BUILD_TYPE__", $BuildType).Replace("__QT_DIR__", $QtDir).Replace("__INSTALL__", $InstallDir)
+$libBatchText = $libBatchText.Replace("__VCVARS__", $vcvars).Replace("__NINJA__", $ninjaDir).Replace("__SOURCE__", $cppSource).Replace("__LIB_BUILD__", $LibBuildDir).Replace("__BUILD_TYPE__", $BuildType).Replace("__QT_DIR__", $QtDir).Replace("__INSTALL__", $InstallDir).Replace("__OPTIONAL_CMAKE_FLAGS__", $optionalCMakeFlagsText)
 Set-Content -LiteralPath $libBatch -Value $libBatchText -Encoding Ascii
 & $libBatch
 if ($LASTEXITCODE -ne 0) { throw ("library build failed, cmd exit code " + $LASTEXITCODE) }
@@ -105,25 +126,32 @@ if ($Classes -eq "auto") {
     $headerDir = Join-Path $InstallDir "include"
     Write-Host "Scanning installed headers into $classesFile"
     # Pass each option with an attached value; this is unambiguous for both Windows PowerShell and pwsh.
-    & $pyExePath (Join-Path $root "scripts\gen_pyside_classlist.py") "--header-dir=$headerDir" "--out=$classesFile"
+    $classListArgs = @("--header-dir", $headerDir) + $optionalHeaderDirs + @("--out=$classesFile")
+    & $pyExePath (Join-Path $root "scripts\gen_pyside_classlist.py") @classListArgs
     if ($LASTEXITCODE -ne 0) { throw "gen_pyside_classlist.py failed" }
     $classesFlag = "-DSHADCN_PY_CLASSES_FILE=" + $classesFile
 }
 
 New-Item -ItemType Directory -Force -Path $BindBuildDir | Out-Null
+# 可选静态库既不随 core 安装，也没有导出宏。把清单列出的已编译库和
+# 公开头文件目录成对交给 shiboken；绑定源码无需知道具体是哪个可选模块。
+foreach ($optionalLibrary in $optionalLibraries) {
+    if (-not (Test-Path -LiteralPath $optionalLibrary -PathType Leaf)) { throw "optional binding static library not found: $optionalLibrary" }
+}
+
 $bindingBatch = Join-Path $BindBuildDir "run-shadcn-binding-build.cmd"
 $bindingBatchText = @'
 @echo off
 call "__VCVARS__" >nul
 if errorlevel 1 exit /b %errorlevel%
 set "PATH=__NINJA__;%PATH%"
-cmake -S "__BIND_SOURCE__" -B "__BIND_BUILD__" -G Ninja -DCMAKE_BUILD_TYPE=__BUILD_TYPE__ -DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.exe -DSHADCN_PY_QT_DIR="__QT_DIR__" -DSHADCN_PY_INSTALL_DIR="__INSTALL__" "__CLASSES_FLAG__" "-DShiboken6Tools_DIR=__SHIBOKEN_TOOLS__" "-DShiboken6_DIR=__SHIBOKEN_CORE__" "-DPython_EXECUTABLE=__PYTHON_EXE__" "-DPython3_EXECUTABLE=__PYTHON_EXE__"
+cmake -S "__BIND_SOURCE__" -B "__BIND_BUILD__" -G Ninja -DCMAKE_BUILD_TYPE=__BUILD_TYPE__ -DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.exe -DSHADCN_PY_QT_DIR="__QT_DIR__" -DSHADCN_PY_INSTALL_DIR="__INSTALL__" __CLASSES_FLAG__ "-DSHADCN_PY_OPTIONAL_HEADER_DIRS=__OPTIONAL_HEADER_DIRS__" "-DSHADCN_PY_OPTIONAL_LIBRARIES=__OPTIONAL_LIBRARIES__" "-DShiboken6Tools_DIR=__SHIBOKEN_TOOLS__" "-DShiboken6_DIR=__SHIBOKEN_CORE__" "-DPython_EXECUTABLE=__PYTHON_EXE__" "-DPython3_EXECUTABLE=__PYTHON_EXE__"
 if errorlevel 1 exit /b %errorlevel%
 cmake --build "__BIND_BUILD__" --parallel
 if errorlevel 1 exit /b %errorlevel%
 exit /b %errorlevel%
 '@
-$bindingBatchText = $bindingBatchText.Replace("__VCVARS__", $vcvars).Replace("__NINJA__", $ninjaDir).Replace("__BIND_SOURCE__", (Join-Path $root "bindings\pyside6")).Replace("__BIND_BUILD__", $BindBuildDir).Replace("__BUILD_TYPE__", $BuildType).Replace("__QT_DIR__", $QtDir).Replace("__INSTALL__", $InstallDir).Replace("__CLASSES_FLAG__", $classesFlag).Replace("__SHIBOKEN_TOOLS__", $shibokenTools).Replace("__SHIBOKEN_CORE__", $shibokenCore).Replace("__PYTHON_EXE__", $pyExePath)
+$bindingBatchText = $bindingBatchText.Replace("__VCVARS__", $vcvars).Replace("__NINJA__", $ninjaDir).Replace("__BIND_SOURCE__", (Join-Path $root "bindings\pyside6")).Replace("__BIND_BUILD__", $BindBuildDir).Replace("__BUILD_TYPE__", $BuildType).Replace("__QT_DIR__", $QtDir).Replace("__INSTALL__", $InstallDir).Replace("__CLASSES_FLAG__", $classesFlag).Replace("__OPTIONAL_HEADER_DIRS__", ($optionalHeaderDirs -join ";")).Replace("__OPTIONAL_LIBRARIES__", ($optionalLibraries -join ";")).Replace("__SHIBOKEN_TOOLS__", $shibokenTools).Replace("__SHIBOKEN_CORE__", $shibokenCore).Replace("__PYTHON_EXE__", $pyExePath)
 Set-Content -LiteralPath $bindingBatch -Value $bindingBatchText -Encoding Ascii
 & $bindingBatch
 if ($LASTEXITCODE -ne 0) { throw ("binding build failed, cmd exit code " + $LASTEXITCODE) }

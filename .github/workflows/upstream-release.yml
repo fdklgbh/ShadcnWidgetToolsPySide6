@@ -221,7 +221,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for check in check_release_automation.py check_binding_member_audit.py check_package_version.py check_top_level_loading.py check_generated_bindings.py check_callback_adapters.py check_designer_integration.py check_package_split.py; do
+          for check in check_release_automation.py check_binding_member_audit.py check_package_version.py check_top_level_loading.py check_single_instance.py check_generated_bindings.py check_callback_adapters.py check_designer_integration.py check_package_split.py; do
             echo "::group::$check"
             .venv/Scripts/python.exe "scripts/$check"
             echo "::endgroup::"

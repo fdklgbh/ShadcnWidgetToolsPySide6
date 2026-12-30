@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "modules": [
+    {
+      "cmake_option": "SHADCN_BUILD_SINGLE_INSTANCE",
+      "header_dir": "ShadcnWidgetTools/SingleInstance",
+      "library": "ShadcnWidgetToolsSingleInstance",
+      "debug_postfix": "d",
+      "classes": ["ShadSingleInstance"]
+    }
+  ]
+}

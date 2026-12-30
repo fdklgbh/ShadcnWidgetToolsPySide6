@@ -90,10 +90,14 @@ def collect_coverage(header_dir: Path, classes_file: Path) -> dict:
     exports = collect_exports(header_dir)
     planned = _read_planned(classes_file)
     bound = sorted(name for name in exports if hasattr(native, name))
+    # 可选 API 没有 SHADCN_EXPORT，不能混入导出类的 bound / Designer 分母；
+    # 清单是唯一来源，仍要核对它确实编译进原生模块且包含在本次生成清单里。
+    standalone_bound = sorted(name for name in class_list.OPTIONAL_CLASSES if hasattr(native, name))
+    accounted = set(bound) | set(standalone_bound)
     unbound = sorted(set(exports) - set(bound))
     errors: list[str] = []
-    missing_planned = sorted(set(planned) - set(bound))
-    unexpected_bound = sorted(set(bound) - set(planned))
+    missing_planned = sorted(set(planned) - accounted)
+    unexpected_bound = sorted(accounted - set(planned))
     if missing_planned:
         errors.append(f"生成清单已选中但没有绑定成功：{missing_planned}")
     if unexpected_bound:
@@ -140,6 +144,7 @@ def collect_coverage(header_dir: Path, classes_file: Path) -> dict:
         "exports": exports,
         "planned": planned,
         "bound": bound,
+        "standalone_bound": standalone_bound,
         "unbound": [(name, _unbound_reason(name, exports[name], set(planned))) for name in unbound],
         "registered": registered,
         "excluded": excluded,
@@ -244,6 +249,10 @@ def load_member_audit(path: Path, coverage: dict, header_dir: Path) -> tuple[dic
         errors.append("成员级审计运行时绑定类数与类级报告不一致")
     if totals["unbound_classes"] != len(coverage["unbound"]):
         errors.append("成员级审计整类未绑定数与类级报告不一致")
+    for name in coverage.get("standalone_bound", []):
+        info = classes.get(name, {})
+        if not info.get("runtime_bound") or info.get("status") != "ok":
+            errors.append(f"显式绑定的可选独立类未通过成员审计：{name}")
     if totals["classes_failed"] != 0:
         errors.append(f"成员级审计有 {totals['classes_failed']} 个失败类")
     if totals["public_callables_uncovered"] != 0:
@@ -333,6 +342,8 @@ def render_markdown(coverage: dict, artifacts: list[Artifact], *, upstream_sha: 
         "",
         f"- 安装头文件中带 `SHADCN_EXPORT` 的公开类：**{len(coverage["exports"])}** 个。",
         f"- 实际已绑定（已安装原生模块可用同名属性访问）：**{len(coverage["bound"])}** 个。",
+        f"- 另显式绑定的非 `SHADCN_EXPORT` 独立类：**{len(coverage.get("standalone_bound", []))}** 个"
+        + ("（" + "、".join(f"`{name}`" for name in coverage.get("standalone_bound", [])) + "；不计入上面的导出类与 Designer 分母）。" if coverage.get("standalone_bound") else "。"),
         f"- 未绑定：**{len(coverage["unbound"])}** 个。",
         f"- 绑定生成器计划编译清单：{len(coverage["planned"])} 个；原生模块位置：`{coverage["native_file"]}`。",
         f"- 发布验收环境：`{sys.prefix}`" + ("（新建虚拟环境，从本次构建的 wheel 安装并导入；Designer wheel 只作内部验收，不发布）。" if isolated else "。"),
@@ -427,7 +438,9 @@ def main(argv: list[str] | None = None) -> int:
         coverage["errors"] += check_isolated_install(coverage["version"])
     if args.classes_file and args.header_dir:
         planned_for_headers = set(class_list.scan([str(Path(args.header_dir).resolve())], class_list.DEFAULT_EXCLUDE))
-        if planned_for_headers != set(coverage["planned"]):
+        # 可选类来自独立静态库头文件，不安装到 header_dir；清单登记的可选类不计入导出集合。
+        planned_exports = set(coverage["planned"]) - set(class_list.OPTIONAL_CLASSES)
+        if planned_for_headers != planned_exports:
             coverage["errors"].append("classes.txt 与当前头文件的生成器选择不一致；请用本次构建的类清单")
 
     header_dir = Path(args.header_dir).resolve()

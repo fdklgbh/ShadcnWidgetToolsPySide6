@@ -31,7 +31,7 @@
 
 ### 1.2 同版本但尚无 Release：补做编译与发布
 
-- sha 相同：不改版本、不额外提交，输出 `publish-missing-release`（`build=true`、`update_version=false`、`update_submodule=false`）。`prepare` 把当前提交当作编译提交，下游走完整的构建、七组回归、打包、隔离安装验收和发布。
+- sha 相同：不改版本、不额外提交，输出 `publish-missing-release`（`build=true`、`update_version=false`、`update_submodule=false`）。`prepare` 把当前提交当作编译提交，下游走完整的构建、九组回归、打包、隔离安装验收和发布。
 - sha 不同：先把子模块固定到上游 main 的同版本新提交，父仓库唯一改动是 `shadcnwidgettools` gitlink；提交 `chore: update upstream submodule v<version> (<短SHA>)` 并推送默认分支后，输出同一模式且 `update_submodule=true`。下游从该新提交编译，不修改版本字段。
 - 这个分支只在当前版本尚无已发布 Release 时触发；检查与构建之间若被外部抢先创建同名 Release，发布步骤仍会拒绝覆盖，不会静默重传。
 
@@ -55,6 +55,7 @@
    | `check_binding_member_audit.py` | 成员级审计的 shiboken 表解析、重载/形参与返回类型匹配、缺失与错型检测、已知缺口门禁、发布报告集成（离线固定数据） |
    | `check_package_version.py` | 上游 CMake、三套元数据、`__version__`、锁文件、已安装版本一致 |
    | `check_top_level_loading.py` | 顶层导入不预载、原生项按需加载、真实 Qt 控件构造与回调 |
+| `check_single_instance.py` | 上游单实例库已启用并绑定：真实独立子进程通信、二进制/NUL 消息、隐藏窗口恢复、释放后重新获锁 |
    | `check_generated_bindings.py` | 本次生成绑定暴露的 API/属性与固定检查 |
    | `check_callback_adapters.py` | 四类 `std::function` 的 Python 回调桥接与生命周期 |
    | `check_designer_integration.py` | 当前注册目录与包装类可构造、真实 `uic.exe` 编译并实例化全部包装 |
@@ -62,7 +63,7 @@
 
    构建脚本把 C++ 库与绑定的配置/编译分别写成构建目录内的 ASCII `.cmd`，由 PowerShell 调用。每份批处理先 `call vcvars64.bat`、前置 Ninja，再显式传 `-DCMAKE_C_COMPILER=cl.exe -DCMAKE_CXX_COMPILER=cl.exe`，逐步检查 `errorlevel`；不依赖 `pwsh` 对整条带引号命令的转义，也不会在 runner 同时装有 MinGW 时把 Qt MSVC 库交给 GCC 编译和 MinGW ld 链接。脚本保留 UTF-8 BOM（Windows PowerShell 5.1 解析中文注释所需）。
 
-   绑定编好后，工作流还用 `uv run --no-sync --with libclang==18.1.1` 运行 [`audit_binding_members.py`](../scripts/audit_binding_members.py)。它用 libclang 读取本次编译所用的真实头文件，解析 shiboken 的签名/属性表和对应原生模块，再与运行时可访问性核对，输出 `build/binding-audit.json` 与 Markdown。门禁显式传 `--allow-known-gaps`，只允许已登记并逐项披露的缺口；未登记缺口、错型或元数据错误仍失败（不带该参数时，有已知缺口也会失败）。
+   绑定编好后，工作流还用 `uv run --no-sync --with libclang==18.1.1` 运行 [`audit_binding_members.py`](../scripts/audit_binding_members.py)。它用 libclang 读取本次编译所用的真实头文件，解析 shiboken 的签名/属性表和对应原生模块，再与运行时可访问性核对，输出 `build/binding-audit.json` 与 Markdown。可选模块登记在 [optional_bindings.json](../bindings/pyside6/optional_bindings.json)；`build.ps1` 据此开启上游选项、编译并把静态库链入主绑定，审计也从同一份清单取额外的头目录与类名，不要求调用方另传 `--extra-header-dir`。门禁显式传 `--allow-known-gaps`，只允许已登记并逐项披露的缺口；未登记缺口、错型或元数据错误仍失败（不带该参数时，有已知缺口也会失败）。
 
 2. 生成公开的库 wheel 和内部验收用 Designer wheel。后者只供下面的隔离安装/覆盖报告使用，**不进入上传 artifact，也不是 GitHub Release 附件**。
 3. 由 [`build_designer_onefile.py`](../scripts/build_designer_onefile.py) 生成便携 `shadcn-designer.exe`，然后用 `check_designer_onefile.py` 校验 x64 GUI PE，在隔离宿主环境路径的运行中加载随包 PySide6/原生绑定、注册全部当前包装类，并确认退出后清理解包目录。
@@ -79,7 +80,7 @@ uv run --with nuitka==4.4.4 --with zstandard python scripts/build_designer_onefi
 uv run python scripts/check_designer_onefile.py
 ```
 
-`check_release_automation.py` 和 `check_binding_member_audit.py` 是离线单测；前者用模拟响应覆盖 Release 查询的 404、权限/服务错误和网络失败，后者用固定 wrapper 表和仿真元数据注入缺失/错型，不访问 GitHub API，也不能替代真实构建上的成员审计或 GitHub 上的实际运行。
+`check_release_automation.py` 和 `check_binding_member_audit.py` 是离线单测；前者用模拟响应覆盖 Release 查询的 404、权限/服务错误和网络失败，后者用固定 wrapper 表和仿真元数据注入缺失/错型，不访问 GitHub API。`check_single_instance.py` 则实际创建 Qt 应用、首实例和独立次进程，不是模拟；这些本地检查仍不能替代真实构建上的成员审计或 GitHub 上的实际运行。
 
 ## 3. Release 内容与实测覆盖报告
 
@@ -93,7 +94,7 @@ uv run python scripts/check_designer_onefile.py
 
 ### 3.1 Wheel：类级与成员级绑定覆盖
 
-- 类级章节扫描安装头文件带 `SHADCN_EXPORT` 的公开类，核对生成器计划清单、构建后原生模块的 `hasattr` 与安装类清单；列已绑定类名单和逐个未绑定原因。当前上游公开类 151 个、绑定 150 个；未绑定 `ShadFlowLayout` 的原因是基类 `QLayout` 的布局项所有权问题，Python 侧提供 `FlowLayout`。类级检查本身只证明类名存在，不能代替下一节的成员证据。
+- 类级章节扫描安装头文件带 `SHADCN_EXPORT` 的公开类，核对生成器计划清单、构建后原生模块的 `hasattr` 与安装类清单；列已绑定类名单和逐个未绑定原因。当前上游公开导出类 151 个、绑定 150 个；未绑定 `ShadFlowLayout` 的原因是基类 `QLayout` 的布局项所有权问题，Python 侧提供 `FlowLayout`。另显式绑定非 `SHADCN_EXPORT` 的可选单实例类 `ShadSingleInstance`，不计入导出类分母；当前运行时实际可导入类为 151 个。类级检查本身只证明类名存在，不能代替下一节的成员证据。
 - 硬错误包括计划选中却没有绑定、运行时出现计划外类、未绑定且无明确原因、类清单与头文件不一致、安装/原生版本不一致。
 
 #### 3.1.1 成员级 API 审计
@@ -101,7 +102,7 @@ uv run python scripts/check_designer_onefile.py
 - **声明侧**：以 libclang 实际解析本次编译所用头文件；构造/普通成员、访问级别、静态性、虚函数、删除声明、公开字段、`Q_PROPERTY` 的 READ/WRITE/NOTIFY 和 `Q_SIGNALS` 都从源码取得。析构不计作可调方法，已删除声明和不暴露的受保护成员单列，不算作公开缺口。
 - **生成侧**：读取 shiboken 实际生成的 `*_wrapper.cpp` 中未压缩的明文签名表与 `PropertyStrings`。同名重载逐签名匹配参数个数、参数名、可映射的参数类型、默认值有无、静态性与返回类型；不是按方法名去重计数。签名经过 Python 适配层或 shiboken 输出参数的条目单独列明，未获解释的缺失/错型进入待审并使门禁失败。
 - **运行时侧**：实际加载原生模块，核对已生成的方法/构造函数可调用、信号类属性与 Qt `metaObject` 元方法的名称及参数个数、属性能由 getter/setter 与 Qt 元数据访问。发布前又在隔离 venv 中只审计刚安装 wheel 运行时，报告必须标记 `installed`，运行时原生模块 SHA-256 必须与生成 wrapper 的产物一致。已知未绑定类和已知缺口要显式登记原因；不默许任何新的类/成员缺口。
-- **当前结果（1.8.6 本地构建实跑，非云端新版本运行）**：151 个上游公开类中 150 个已绑定；另有辅助类型 `ShadToastOptions` 1/1 可用。已绑定类内 3340 项公开可调用成员全部覆盖（原始生成 3334 + Python 回调适配 3 + 输出参数投影 3），未覆盖 0；Q_PROPERTY 608/608，Q_SIGNALS 215/215，字段 7/7。另有 3 项说明性受保护成员未生成。唯一登记的类级例外 `ShadFlowLayout` 的 15 个成员都不可调用，已逐项说明原因；未知类/成员缺口为 0。完整名单和每项声明/生成签名见发布附件 `binding-audit.json`。
+- **当前结果（1.8.6 本地构建实跑，启用单实例库后，非云端新版本运行）**：151 个上游公开导出类中 150 个已绑定；另显式绑定的非导出独立类 `ShadSingleInstance` 可用，暴露全部 6 项公开可调用成员与 `messageReceived` 信号；辅助结构 `ShadToastOptions` 1/1 可用。运行时实际已绑定的 151 个类内 3346 项公开可调用成员全部覆盖（原始生成 3340 + Python 回调适配 3 + 输出参数投影 3），未覆盖 0；Q_PROPERTY 608/608，Q_SIGNALS 216/216，字段 7/7。另有 3 项说明性受保护成员未生成。唯一登记的类级例外 `ShadFlowLayout` 的 15 个成员都不可调用，已逐项说明原因；未知类/成员缺口为 0。上述数字来自源码绑定与 `build/binding-audit.json`；发布流程还会对隔离安装后的 wheel 重跑审计。完整名单和每项声明/生成签名见发布附件 `binding-audit.json`。
 - **可访问性的边界**：PySide6 6.10.1 的 `Q_PROPERTY` 不生成 Python 类描述符，这是原生 Qt 绑定的通式；用 `getVariant()/setVariant()` 访问器或 `QObject.property("variant")`、`setProperty("variant", value)` 使用属性。审计核对签名结构、元数据和可访问性，**不是对每个重载的每个运行路径做行为测试**；行为正确性仍由真实控件回归、Designer/uic 验收与人工抽查覆盖。
 
 ### 3.2 Designer：注册覆盖与未生成清单

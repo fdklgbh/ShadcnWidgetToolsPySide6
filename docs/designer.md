@@ -1,6 +1,6 @@
 # Qt Widgets Designer 插件（shadcn-designer）
 
-可选的独立工作区包 `shadcn-designer` 把 ShadcnWidgetTools 的控件加入 PySide6 自带的 Qt Widgets Designer「窗口部件盒」。插件跟随当前绑定版本 **1.8.5**，要求 **Python ≥ 3.12、PySide6 6.10.1**。它不是 `shadcn` wheel 的一部分，示例应用运行时也不需要它。
+可选的独立工作区包 `shadcn-designer` 把 ShadcnWidgetTools 的控件加入 PySide6 自带的 Qt Widgets Designer「窗口部件盒」。插件跟随当前绑定版本 **1.8.6**，要求 **Python ≥ 3.12、PySide6 6.10.1**。它不是 `shadcn` wheel 的一部分，示例应用运行时也不需要它。
 
 ## 1. 启动
 
@@ -127,14 +127,14 @@ uv run python scripts/check_package_split.py
 
 ```powershell
 uv build --package shadcn-designer --wheel --out-dir dist/pywheel
-# → dist/pywheel/shadcn_designer-1.8.5-py3-none-any.whl
+# → dist/pywheel/shadcn_designer-1.8.6-py3-none-any.whl
 ```
 
 `designer/build_backend.py` 是纯标准库 PEP 517 后端：`build_editable` 放指向 `designer/` 的 `.pth` 和入口；`build_wheel` 是 `py3-none-any` 的纯 Python wheel，保留源码的 `shadcn_designer/` 顶层布局；`build_sdist` 含源码、pyproject 和后端本身。它打包的是**插件**，不会把 5.1 MB 的 `shadcn` 库或原生绑定复制进去；运行时依赖由元数据声明。`uv build --wheel --out-dir dist/pywheel`（不带 `--package`）仍只打根 `shadcn` 库。
 
 ### 6.2 Windows x64 单文件 exe（Nuitka onefile）
 
-插件 wheel 需要目标机已有 PySide6 和 `shadcn`；另提供独立的单文件桌面成品。需要先有根库 wheel（`dist/pywheel/shadcn-1.8.5-cp312-cp312-win_amd64.whl`），缺了先构建它；随后在仓库根目录运行：
+插件 wheel 需要目标机已有 PySide6 和 `shadcn`；另提供独立的单文件桌面成品。需要先有根库 wheel（`dist/pywheel/shadcn-1.8.6-cp312-cp312-win_amd64.whl`），缺了先构建它；随后在仓库根目录运行：
 
 ```powershell
 uv build --package shadcn --wheel --out-dir dist/pywheel             # 仅当库 wheel 尚未构建
@@ -142,19 +142,19 @@ uv run --with nuitka==4.4.4 --with zstandard python scripts/build_designer_onefi
 uv run python scripts/check_designer_onefile.py
 ```
 
-输出 `dist/designer/shadcn-designer.exe`（Windows x64 GUI 子系统；本次最终构建 32,029,696 字节，SHA-256 `68e121405a533fb58db3d2b3a48c628b9061ef3a6088df08a4fc209d3ba48d94`）。`dist/`、`build/` 已被 Git 忽略，不属于自动打包进 wheel 的内容。Nuitka 4.4.4 与 zstandard 通过 `uv --with` 临时提供，不写入项目依赖或锁文件。
+输出 `dist/designer/shadcn-designer.exe`（Windows x64 GUI 子系统；本次最终构建 31,327,232 字节，SHA-256 `529194135c59aef04b83f72ecb2fb8b3e22d562decb2d127936e9bc2172be2f9`）。`dist/`、`build/` 已被 Git 忽略，不属于自动打包进 wheel 的内容。Nuitka 4.4.4 与 zstandard 通过 `uv --with` 临时提供，不写入项目依赖或锁文件。
 
 实现是「小型 Nuitka onefile 启动器 + 内嵌便携运行时」，不是把 Qt/PySide6 全部提前编译成机器码：
 
 - `scripts/designer_onefile_entry.py` 是 Nuitka 编译的入口；`--windows-console-mode=disable`，图标取自 Qt 自带的 `designer.exe`。
-- `scripts/build_designer_onefile.py` 先在已忽略的 `build/designer-onefile/runtime/` 暂存最小运行时：CPython 3.12 解释器、标准库和 DLL，PySide6 的 Qt Widgets/Designer 所需 DLL、Python 扩展（含原生绑定间接依赖的 `QtSvg.pyd`）与插件，以及带 `_native/` 的纯 Python `shadcn`、`shadcn_designer` 和三个原生绑定文件。完整 PySide6 约 620 MiB，其中 WebEngine/QML/翻译等无关部分不进入成品；暂存有效载荷为 637 个文件、约 105.7 MiB，压缩后单文件约 30.5 MiB。
+- `scripts/build_designer_onefile.py` 先在已忽略的 `build/designer-onefile/runtime/` 暂存最小运行时：CPython 3.12 解释器、标准库和 DLL，PySide6 的 Qt Widgets/Designer 所需 DLL、Python 扩展（含原生绑定间接依赖的 `QtSvg.pyd`）与插件，以及带 `_native/` 的纯 Python `shadcn`、`shadcn_designer` 和三个原生绑定文件。完整 PySide6 约 620 MiB，其中 WebEngine/QML/翻译等无关部分不进入成品；暂存有效载荷为 637 个文件、约 105.7 MiB，压缩后单文件约 29.9 MiB。
 - 打包前 `_verify_staged_runtime` 会用**便携解释器本体**导入 116 个控件的注册表并检查原生绑定。Nuitka 使用 `--include-raw-dir`：`--include-data-dir` 会静默跳过 DLL/PYD，不能用于这里。
 - 单文件每次启动先解压到自己的临时目录；入口清掉宿主的 `PYTHON*`、`VIRTUAL_ENV`、源码绑定路径与旧 Qt/PySide 插件路径，设好随包 `PYTHONHOME`、`PYTHONPATH`、`PYSIDE_DESIGNER_PLUGINS`，再启动随包 `designer.exe`。退出时清理解压目录；成品不依赖构建机的 `.venv`、`uv` 或源码树。任务管理器强杀进程可能来不及清理该临时目录。
 - Nuitka 的解压发生在入口代码运行前，所以原始 `TEMP`/`TMP` 必须可写（普通 Windows 用户的默认临时目录即可）。若终端/沙箱把 `TEMP` 指向不可用位置，请在启动 exe **之前**把 `TEMP`、`TMP` 指到可写目录；`SHADCN_DESIGNER_TEMP` 是入口解压后给 Qt 的覆盖项，不能挽救 Nuitka 的解压失败。
 
-`shadcn-designer.exe --shadcn-self-check` 是无窗口自检开关：入口以隔离环境调用随包 `python.exe`，创建 QCoreApplication、加载携带的原生绑定并调用 `register_all()` 注册 116 个控件，以退出码返回结果；这个参数不会传给 Designer。`scripts/check_designer_onefile.py` 检查 PE32+ x64 GUI、文件大小，在临时目录中故意设置无效的宿主 Python/venv/Qt/原生绑定路径后运行该自检，并断言退出后解压目录已清理。实测 `2 / 2 passed`。
+`shadcn-designer.exe --shadcn-self-check` 是无窗口自检开关：入口以隔离环境调用随包 `python.exe`，创建 QCoreApplication、加载携带的原生绑定，校验 `ShadSingleInstance`（含 `isPrimary`、`sendMessage`、`messageReceived`）已编入主模块，再调用 `register_all()` 注册 116 个控件，以退出码返回结果；这个参数不会传给 Designer。`scripts/check_designer_onefile.py` 检查 PE32+ x64 GUI、文件大小，在临时目录中故意设置无效的宿主 Python/venv/Qt/原生绑定路径后运行该自检，并断言退出后解压目录已清理。实测 `2 / 2 passed`。
 
-本次最终成品的真实 GUI 复验：把最终 exe 单独复制到另一个目录，以指向不存在目录的宿主 `VIRTUAL_ENV`/`PYTHONPATH`/`PYTHONHOME` 等环境启动并打开该目录中的空白 `PortableForm`；窗口路径显示运行的 `designer.exe` 来自 exe 自解的 `runtime/site/PySide6`。过滤 `ShadButton` 可见 `Shadcn - 按钮与操作` 分组，拖到窗体后显示「按钮」预览，对象检查器为 `PortableForm → shadButton (ShadButton)`，Ctrl+S 保存出的 `.ui` 含 `ShadButton`、`extends QPushButton`、`header shadcn_designer.wrappers`。该次打包 GUI 拖放验证的是这一个代表控件；116 个构造/属性/uic 自动覆盖见第 5 节，打包后全部 116 个注册由上面的自检覆盖。
+此前同方案打包成品的真实 GUI 复验（启用单实例库前的打包；启用后的最终成品以隔离自检确认随包 PySide6、ShadSingleInstance 与全部插件注册）：把最终 exe 单独复制到另一个目录，以指向不存在目录的宿主 `VIRTUAL_ENV`/`PYTHONPATH`/`PYTHONHOME` 等环境启动并打开该目录中的空白 `PortableForm`；窗口路径显示运行的 `designer.exe` 来自 exe 自解的 `runtime/site/PySide6`。过滤 `ShadButton` 可见 `Shadcn - 按钮与操作` 分组，拖到窗体后显示「按钮」预览，对象检查器为 `PortableForm → shadButton (ShadButton)`，Ctrl+S 保存出的 `.ui` 含 `ShadButton`、`extends QPushButton`、`header shadcn_designer.wrappers`。该次打包 GUI 拖放验证的是这一个代表控件；116 个构造/属性/uic 自动覆盖见第 5 节，打包后全部 116 个注册由上面的自检覆盖。
 
 ## 7. 已知边界
 
