@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -363,13 +364,17 @@ def check_release_report_integration() -> None:
         "--allow-known-gaps --output build/binding-audit.json --markdown build/binding-audit.md",
         "for check in check_release_automation.py check_binding_member_audit.py check_package_version.py",
         '"libclang==18.1.1" $libraryWheel $designerWheel',
-        "& $venvPython scripts/audit_binding_members.py --use-installed-runtime --allow-known-gaps \\",
+        '& $venvPython scripts/audit_binding_members.py --use-installed-runtime --allow-known-gaps --qt-dir "$env:QT_ROOT_DIR" --wrapper-dir build/pyside-binding --output build/binding-audit-installed.json --markdown build/binding-audit-installed.md',
         "--member-audit build/binding-audit-installed.json",
         'Copy-Item -LiteralPath "build/binding-audit-installed.json" -Destination (Join-Path $staging.FullName "binding-audit.json")',
         'if ($files.Count -ne 4)',
         "release-assets/shadcn-designer.exe release-assets/binding-audit.json \\",
     ):
         assert expected in workflow, "工作流缺少成员审计衔接：" + expected
+    powershell_blocks = re.findall(r"^        shell: pwsh\n        run: \|\n((?: {10,}.*\n)+)", workflow, flags=re.MULTILINE)
+    assert len(powershell_blocks) == 3, len(powershell_blocks)
+    for block in powershell_blocks:
+        assert not any(line.rstrip().endswith("\\") for line in block.splitlines()), "PowerShell 续行不能使用 bash 反斜杠：" + block
     assert workflow.index("Audit binding members against generated wrappers") < workflow.index("Run library, API, callback and Designer regressions")
     assert workflow.index("$venvPython scripts/audit_binding_members.py --use-installed-runtime") < workflow.index("--member-audit build/binding-audit-installed.json")
     print("PASS 发布报告：已安装/同哈希/同清单的成员 JSON 才可渲染；篡改、未知缺口、缺项和损坏文件均阻断")

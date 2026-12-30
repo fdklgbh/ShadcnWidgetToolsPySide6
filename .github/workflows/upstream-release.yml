@@ -251,9 +251,8 @@ jobs:
           uv pip install --python $venvPython "pyside6==6.10.1" "libclang==18.1.1" $libraryWheel $designerWheel
           & $venvPython scripts/check_top_level_loading.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $venvPython scripts/audit_binding_members.py --use-installed-runtime --allow-known-gaps \
-            --qt-dir "$env:QT_ROOT_DIR" --wrapper-dir build/pyside-binding \
-            --output build/binding-audit-installed.json --markdown build/binding-audit-installed.md
+          # 这是 PowerShell：续行不能用 bash 的反斜杠，参数放在同一行。
+          & $venvPython scripts/audit_binding_members.py --use-installed-runtime --allow-known-gaps --qt-dir "$env:QT_ROOT_DIR" --wrapper-dir build/pyside-binding --output build/binding-audit-installed.json --markdown build/binding-audit-installed.md
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Generate coverage gate and release notes from installed packages
         shell: pwsh
