@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QLocale, QTimer
 
-from . import i18n
+from . import APP_NAME, WINDOW_TITLE, i18n
 from .shell import MainWindow
 from shadcn.bootstrap import load
 
@@ -20,8 +20,8 @@ def run() -> int:
 
     argv = sys.argv[:1] + [a for a in sys.argv[1:] if not a.startswith("-")]
     app = QApplication(argv)
-    app.setApplicationName("ShadcnWidgetTools 示例")
-    app.setApplicationDisplayName("ShadcnWidgetTools 示例")
+    app.setApplicationName(f"{APP_NAME} 示例")
+    app.setApplicationDisplayName(WINDOW_TITLE)
     _configure_application(app)
 
     window = MainWindow()

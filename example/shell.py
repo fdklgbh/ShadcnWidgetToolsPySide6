@@ -15,6 +15,7 @@ from shiboken6 import isValid
 
 from .pages import registry
 from .pages.example import add_stay_on_top_button, keep
+from . import APP_NAME, WINDOW_TITLE
 from shadcn import __version__ as APP_VERSION
 from shadcn.bootstrap import load
 from shadcn.navigation import NavigationInterface
@@ -169,7 +170,7 @@ class MainWindow(Shad.ShadWindow):
         """创建公共导航壳，并把它的控件别名到示例窗口的旧属性。"""
         self._navigation = NavigationInterface(
             self,
-            brand="ShadcnWidgetTools",
+            brand=APP_NAME,
             brand_icon=Icon.Component,
             brand_description="v" + APP_VERSION,
             home_label="首页",
@@ -182,7 +183,7 @@ class MainWindow(Shad.ShadWindow):
         self._page_stack = nav.page_stack
         nav.currentChanged.connect(self._on_navigation_changed)
         self.setCentralWidget(nav)
-        self.setWindowTitle("ShadcnWidgetTools 示例")
+        self.setWindowTitle(WINDOW_TITLE)
 
     def _on_navigation_changed(self, _route: str) -> None:
         # 侧栏页自带的演示也响应 Ctrl+B，显示该页时关闭主窗口的快捷键

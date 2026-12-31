@@ -292,7 +292,7 @@ def _artifact(path: Path) -> Artifact:
 
 
 def _release_artifacts(root: Path, version: str) -> tuple[list[Artifact], list[str]]:
-    """只收公开发布的库 wheel 与 Designer onefile；内部校验 wheel 不算附件。"""
+    """收公开发布的库 wheel、Designer/示例 onefile；内部验收 wheel 不算附件。"""
     artifacts: list[Artifact] = []
     errors: list[str] = []
     libraries = list((root / "dist" / "pywheel").glob(f"shadcn-{version}-*.whl"))
@@ -302,6 +302,10 @@ def _release_artifacts(root: Path, version: str) -> tuple[list[Artifact], list[s
         errors.append(f"应有唯一库 wheel（shadcn-{version}-*.whl），实际：{libraries!r}")
     try:
         artifacts.append(_artifact(root / "dist" / "designer" / "shadcn-designer.exe"))
+    except FileNotFoundError as error:
+        errors.append(str(error))
+    try:
+        artifacts.append(_artifact(root / "dist" / "example" / "shadcn-example.exe"))
     except FileNotFoundError as error:
         errors.append(str(error))
     return artifacts, errors
@@ -337,6 +341,7 @@ def render_markdown(coverage: dict, artifacts: list[Artifact], *, upstream_sha: 
         "",
         "- `shadcn-*.whl`：Windows x64 / CPython 3.12 的 C++ 核心 + shiboken 绑定，内含三个原生文件。",
         "- `shadcn-designer.exe`：Windows x64 的 Nuitka onefile，内含最小 Qt Widgets Designer 与 PySide6 运行时；不要求系统再装 Python/PySide6。",
+        "- `shadcn-example.exe`：Windows x64 的 Nuitka onefile，内含示例参考应用与最小 Qt Widgets/PySide6 运行时；不要求系统再装 Python/PySide6。",
         "",
         "## Wheel：C++ 类绑定覆盖",
         "",
@@ -346,7 +351,7 @@ def render_markdown(coverage: dict, artifacts: list[Artifact], *, upstream_sha: 
         + ("（" + "、".join(f"`{name}`" for name in coverage.get("standalone_bound", [])) + "；不计入上面的导出类与 Designer 分母）。" if coverage.get("standalone_bound") else "。"),
         f"- 未绑定：**{len(coverage["unbound"])}** 个。",
         f"- 绑定生成器计划编译清单：{len(coverage["planned"])} 个；原生模块位置：`{coverage["native_file"]}`。",
-        f"- 发布验收环境：`{sys.prefix}`" + ("（新建虚拟环境，从本次构建的 wheel 安装并导入；Designer wheel 只作内部验收，不发布）。" if isolated else "。"),
+        f"- 发布验收环境：`{sys.prefix}`" + ("（新建虚拟环境，从本次构建的 wheel 安装并导入；Designer 与示例 wheel 只作内部打包/验收，不发布）。" if isolated else "。"),
         "",
         ("上表仍是**类级**清单，只回答公开类是否存在、是否可导入，不能据此推断类内成员完整；逐成员的证据见『成员级 API 审计』一节。生成器默认跳过 `QLayout` 子类。"
          if completed_member_audit is not None else

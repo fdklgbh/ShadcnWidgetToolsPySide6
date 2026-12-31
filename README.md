@@ -191,7 +191,7 @@ ShadcnWidgetTools/
 │  ├─ pyproject.toml              # 自己的 [project.scripts] shadcn-designer = "shadcn_designer:main"
 │  ├─ build_backend.py            # 插件自己的纯 Python wheel / editable / sdist 后端
 │  └─ shadcn_designer/            # launcher、wrappers（同名原生子类与中文预览）、registry（116 个注册项）和 plugins/
-├─ scripts/                       # 生成类表/typesystem/译文、回归检查、版本同步与发布覆盖报告、build_designer_onefile.py 及入口
+├─ scripts/                       # 生成类表/typesystem/译文、回归检查、版本同步与发布覆盖报告、Designer/示例 onefile 的构建及入口
 ├─ docs/                          # 绑定重建记录、迁移试验、截图、Designer 指南及真实保存的示例 docs/examples/designer-nested.ui
 └─ shadcnwidgettools/             # Git 子模块：上游 C++ 控件库、示例与第三方依赖
 ```
@@ -286,6 +286,12 @@ uv run python scripts/check_designer_integration.py
 
 ```powershell
 uv run python scripts/check_designer_onefile.py
+```
+
+示例单文件成品的隔离冒烟（校验 PE x64 GUI，在清空宿主 Python/Qt 搜索路径后核对回退后的短侧栏品牌、保留的完整窗口标题及 109 页均可创建/未跳过，再以随包运行时离屏启动并生成 1200×820 整窗截图）：
+
+```powershell
+uv run python scripts/check_example_onefile.py
 ```
 
 ## 7. 常见问题
@@ -412,10 +418,25 @@ Nuitka onefile 成品位于 `dist/designer/shadcn-designer.exe`（约 29.9 MiB�
 
 真实 Designer GUI 拖放的验收证据、边界及打包清单见 [Designer 插件指南](docs/designer.md)；其中自动化回归覆盖 116 个包装类/注册接口与真实 `uic.exe` 运行时，真实 GUI 的嵌套结果固化为 [designer-nested.ui](docs/examples/designer-nested.ui)。
 
+### 12.1 示例应用的单文件成品
+
+示例参考应用也提供可单独运行的 Windows x64 成品 `dist/example/shadcn-example.exe`（Git 忽略）。侧栏品牌为较短的 `ShadcnWidgetTools`，避免导航栏截断；窗口标题和应用显示名保留完整长名 `ShadcnWidgetToolsPySide6 示例`。库命名空间、上游来源及演示样本里的原项目名不变。
+
+```powershell
+uv build --package shadcn --wheel --out-dir dist/pywheel
+uv build --package shadcn-example --wheel --out-dir dist/pywheel  # 仅作打包输入的纯 Python wheel
+uv run --with nuitka==4.4.4 --with zstandard python scripts/build_example_onefile.py
+uv run python scripts/check_example_onefile.py
+```
+
+示例 onefile 与 Designer onefile 一样只由 Nuitka 编译轻量启动入口，exe 内是压缩的便携 CPython 3.12 + 最小 Qt Widgets/Network/OpenGL/PySide6/原生绑定 + `example` 包（含翻译词表数据），约 28.4 MiB；不要求系统另装 Python、PySide6 或 `uv`，也不从桌面快捷方式的当前目录读源码。启动器隔离宿主的 `PYTHON*`、虚拟环境、Qt 插件和绑定目录覆盖，再以随包 Python 运行 `-m example`，支持普通窗口启动和原有 `SHADCN_SHOT` 截图参数。打包器把系统安装中的 Qt Network 的 Windows Schannel TLS 后端与网络接口插件一并带入，以便 AI 示例可使用 HTTPS；未带 Qt WebEngine/QML 等无关模块。`shadcn_example-*.whl` 仅用于 staging，不进入发布说明、artifact 或 GitHub Release。
+
+部分自动化工具注入的无写权限 `TEMP` 会让 Nuitka 在入口运行前就解包失败；此时请在调用构建命令的终端中设置一个绝对路径、可写的 `TEMP`/`TMP`。这只是构建机的解包目录要求，普通桌面用户直接双击 exe 即可；成品在正常退出后会清理自己的 onefile 临时目录。
+
 ## 13. 每日上游检查、编译、测试与发布
 
 [每日上游发布工作流](.github/workflows/upstream-release.yml) 在每天 UTC 20:00（北京时间次日 04:00）读取子模块上游 `origin main` 的 CMake 版本，也可在 Actions 页面手动触发。**上游版本更高，或当前版本尚未发布 GitHub Release 时，会进入 Windows x64 构建**。同版本且已有 Release 时，上游 main 的新提交只更新子模块 gitlink 并提交推送，不重编已发布版本；无变化或本地版本更高才直接结束。发布前用内置令牌查询 `v<version>` Release：仅 HTTP 404 判为缺失，权限、服务、网络异常会失败而不会误判。新版本构建会同步 gitlink、三套包版本和锁文件，实际编译 C++ 库和 shiboken 绑定，依次运行九组回归（含成员级 API 审计的离线回归），再生成库 wheel、内部验收用 Designer wheel 和便携 onefile。构建产物先过成员级 API 审计，才进入打包和发布。
 
-隔离自检通过后，在新建 venv 中安装本次构建的 wheel，再次验证并运行 `--use-installed-runtime` 成员级审计，最后写出 Release 说明。**GitHub Release 的附件是库 wheel、`shadcn-designer.exe` 与逐项记录核对结果的 `binding-audit.json`；`shadcn_designer` wheel 仅用于内部验收，不发布；`release-info.md` 是 Release 正文，不再作为下载附件。** 报告从**实际安装**的包计算：Wheel 章节列已绑定/未绑定的全部上游导出类，并用成员级证据核对生成签名和 runtime：运行时已绑定的 151 个类（含显式绑定的 `ShadSingleInstance`）内 3346/3346 项公开可调用成员、608/608 个属性、216/216 个信号、7/7 个字段；详情见 [发布自动化指南](docs/release-automation.md) 第 3.1 节。Designer 章节列已进入控件盒的类及分组、未生成的类及原因，区分「明确不注册」与「上游新增已绑定但尚未制作预览包装」，不会把遗漏写成排除，也不会因新包装缺口误拦库发布。计划未绑定成功、成员审计未通过、清单不一致、版本不符或缺少库 wheel/exe 则拦发布。
+隔离自检通过后，在新建 venv 中安装本次构建的 wheel，再次验证并运行 `--use-installed-runtime` 成员级审计，最后写出 Release 说明。**上传交接目录有五个文件：库 wheel、`shadcn-designer.exe`、`shadcn-example.exe`、`release-info.md` 和逐项记录核对结果的 `binding-audit.json`。其中 GitHub Release 发布四个下载附件：库 wheel、两个 onefile 与 `binding-audit.json`；`release-info.md` 由 `--notes-file` 写成 Release 正文，不作为附件；`shadcn_designer` 与 `shadcn_example` wheel 仅用于内部验收/打包，不发布。** 报告从**实际安装**的包计算：Wheel 章节列已绑定/未绑定的全部上游导出类，并用成员级证据核对生成签名和 runtime：运行时已绑定的 151 个类（含显式绑定的 `ShadSingleInstance`）内 3346/3346 项公开可调用成员、608/608 个属性、216/216 个信号、7/7 个字段；详情见 [发布自动化指南](docs/release-automation.md) 第 3.1 节。Designer 章节列已进入控件盒的类及分组、未生成的类及原因，区分「明确不注册」与「上游新增已绑定但尚未制作预览包装」，不会把遗漏写成排除，也不会因新包装缺口误拦库发布。计划未绑定成功、成员审计未通过、清单不一致、版本不符或缺少库 wheel/两个 onefile 则拦发布。
 
 决策分支、版本同步与仅更新子模块的提交规则、门禁、首次启用与重跑边界见 [每日上游发布自动化指南](docs/release-automation.md)。build job 只读且仅在所有检查通过后上传交接文件；prepare 只推送同步提交，publish 才创建 Release。若一次运行在构建或发布前失败，且仓库版本已经同步但没有 Release，重新触发工作流会补做编译、测试与发布，无需只依赖失败运行的 Re-run。

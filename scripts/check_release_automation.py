@@ -238,18 +238,26 @@ def check_coverage_gate() -> None:
         assert any("ShadSingleInstance" in error for error in unexpected_optional["errors"]), "二进制含可选类但清单未选时必须失败"
         assert "shadcn_designer-*.whl" not in text and "shadcn_designer wheel" not in text
         assert "`shadcn-designer.exe`" in text
-        # 发布只挑库 wheel 和 onefile；遗留的 Designer wheel 即使在 dist 里也不能进入说明。
+        assert "`shadcn-example.exe`" in text
+        # 发布只挑库 wheel 和两个 onefile；内部 Designer/示例 wheel 即使在 dist 里也不能进入说明。
         with tempfile.TemporaryDirectory(prefix="release-assets-") as directory:
             root = Path(directory)
             wheel = root / "dist/pywheel"
             _write(wheel / "shadcn-9.9.9-cp312-cp312-win_amd64.whl", "library")
             _write(wheel / "shadcn_designer-9.9.9-py3-none-any.whl", "internal-only")
+            _write(wheel / "shadcn_example-9.9.9-py3-none-any.whl", "internal-only")
             partial, missing = notes._release_artifacts(root, "9.9.9")
             assert [item.path.name for item in partial] == ["shadcn-9.9.9-cp312-cp312-win_amd64.whl"]
-            assert missing == ["发布附件不存在：" + str(root / "dist/designer/shadcn-designer.exe")], missing
+            assert missing == ["发布附件不存在：" + str(root / "dist/designer/shadcn-designer.exe"),
+                               "发布附件不存在：" + str(root / "dist/example/shadcn-example.exe")], missing
             _write(root / "dist/designer/shadcn-designer.exe", "onefile")
+            partial, missing = notes._release_artifacts(root, "9.9.9")
+            assert [item.path.name for item in partial] == ["shadcn-9.9.9-cp312-cp312-win_amd64.whl", "shadcn-designer.exe"]
+            assert missing == ["发布附件不存在：" + str(root / "dist/example/shadcn-example.exe")], missing
+            _write(root / "dist/example/shadcn-example.exe", "onefile")
             selected, errors = notes._release_artifacts(root, "9.9.9")
-            assert errors == [] and [item.path.name for item in selected] == ["shadcn-9.9.9-cp312-cp312-win_amd64.whl", "shadcn-designer.exe"], selected
+            assert errors == [] and [item.path.name for item in selected] == [
+                "shadcn-9.9.9-cp312-cp312-win_amd64.whl", "shadcn-designer.exe", "shadcn-example.exe"], selected
 
         # 上游新增可绑定类但尚无 Designer 包装：发布库仍可继续，报告必须明确点名未生成。
         _write(headers / "extra.h", "class SHADCN_EXPORT OrphanWidget {};\n")

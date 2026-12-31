@@ -367,8 +367,8 @@ def check_release_report_integration() -> None:
         '& $venvPython scripts/audit_binding_members.py --use-installed-runtime --allow-known-gaps --qt-dir "$env:QT_ROOT_DIR" --wrapper-dir build/pyside-binding --output build/binding-audit-installed.json --markdown build/binding-audit-installed.md',
         "--member-audit build/binding-audit-installed.json",
         'Copy-Item -LiteralPath "build/binding-audit-installed.json" -Destination (Join-Path $staging.FullName "binding-audit.json")',
-        'if ($files.Count -ne 4)',
-        "release-assets/shadcn-designer.exe release-assets/binding-audit.json \\",
+        'if ($files.Count -ne 5)',
+        "release-assets/shadcn-designer.exe release-assets/shadcn-example.exe release-assets/binding-audit.json \\",
     ):
         assert expected in workflow, "工作流缺少成员审计衔接：" + expected
     powershell_blocks = re.findall(r"^        shell: pwsh\n        run: \|\n((?: {10,}.*\n)+)", workflow, flags=re.MULTILINE)

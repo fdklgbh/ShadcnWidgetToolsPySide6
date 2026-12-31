@@ -226,13 +226,15 @@ jobs:
             .venv/Scripts/python.exe "scripts/$check"
             echo "::endgroup::"
           done
-      - name: Build public library wheel and internal Designer test wheel
+      - name: Build public library wheel and internal Designer/Example test wheels
         shell: bash
         run: |
           set -euo pipefail
           uv build --package shadcn --wheel --out-dir dist/pywheel
           # 只用于验收环境安装；不进入上传 artifact 或 GitHub Release。
           uv build --package shadcn-designer --wheel --out-dir build/release-designer-wheel
+          # 示例 wheel 只作为下面 onefile 的输入，位于 dist/pywheel 但不在发布 glob shadcn-*.whl 内。
+          uv build --package shadcn-example --wheel --out-dir dist/pywheel
           ls -l dist/pywheel
           ls -l build/release-designer-wheel
       - name: Build portable Designer onefile
@@ -241,6 +243,12 @@ jobs:
           set -euo pipefail
           uv run --no-sync --with "nuitka==$NUITKA_VERSION" --with zstandard python scripts/build_designer_onefile.py
           uv run --no-sync python scripts/check_designer_onefile.py
+      - name: Build portable Example onefile
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --no-sync --with "nuitka==$NUITKA_VERSION" --with zstandard python scripts/build_example_onefile.py
+          uv run --no-sync python scripts/check_example_onefile.py
       - name: Install validation wheels into a fresh release venv
         shell: pwsh
         run: |
@@ -267,11 +275,13 @@ jobs:
           $staging = New-Item -ItemType Directory -Force -Path "build/release-assets"
           Copy-Item "dist/pywheel/shadcn-*.whl" -Destination $staging.FullName
           Copy-Item "dist/designer/shadcn-designer.exe" -Destination $staging.FullName
+          Copy-Item "dist/example/shadcn-example.exe" -Destination $staging.FullName
           Copy-Item "build/release-info.md" -Destination $staging.FullName
           Copy-Item -LiteralPath "build/binding-audit-installed.json" -Destination (Join-Path $staging.FullName "binding-audit.json")
           $files = @(Get-ChildItem $staging.FullName -File)
-          if ($files.Count -ne 4) { throw "Expected exactly four release files, got $($files.Count)" }
+          if ($files.Count -ne 5) { throw "Expected exactly five release files, got $($files.Count)" }
           if (@($files | Where-Object { $_.Name -like "shadcn_designer-*.whl" }).Count -ne 0) { throw "Designer wheel must not be staged" }
+          if (@($files | Where-Object { $_.Name -like "shadcn_example-*.whl" }).Count -ne 0) { throw "Example wheel must not be staged" }
           if (-not (Test-Path (Join-Path $staging.FullName "binding-audit.json"))) { throw "Member audit JSON missing" }
           Get-ChildItem $staging.FullName -File | Select-Object Name, Length
       - name: Upload verified release assets
@@ -306,18 +316,21 @@ jobs:
           tag="v${VERSION}"
           test -f release-assets/release-info.md
           test -f release-assets/shadcn-designer.exe
+          test -f release-assets/shadcn-example.exe
           test -f release-assets/binding-audit.json
           shopt -s nullglob
           library=(release-assets/shadcn-*.whl)
           designer_wheels=(release-assets/shadcn_designer-*.whl)
+          example_wheels=(release-assets/shadcn_example-*.whl)
           test "${#library[@]}" -eq 1
           test "${#designer_wheels[@]}" -eq 0
-          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 4
+          test "${#example_wheels[@]}" -eq 0
+          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 5
           # 若外部已创建同名 release，宁可失败也不覆盖或重复上传。
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::Release $tag already exists; refusing to overwrite"
             exit 1
           fi
-          gh release create "$tag" "${library[0]}" release-assets/shadcn-designer.exe release-assets/binding-audit.json \
+          gh release create "$tag" "${library[0]}" release-assets/shadcn-designer.exe release-assets/shadcn-example.exe release-assets/binding-audit.json \
             --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "ShadcnWidgetTools ${tag}" \
             --notes-file release-assets/release-info.md --latest

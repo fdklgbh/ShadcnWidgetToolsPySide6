@@ -65,10 +65,11 @@
 
    绑定编好后，工作流还用 `uv run --no-sync --with libclang==18.1.1` 运行 [`audit_binding_members.py`](../scripts/audit_binding_members.py)。它用 libclang 读取本次编译所用的真实头文件，解析 shiboken 的签名/属性表和对应原生模块，再与运行时可访问性核对，输出 `build/binding-audit.json` 与 Markdown。可选模块登记在 [optional_bindings.json](../bindings/pyside6/optional_bindings.json)；`build.ps1` 据此开启上游选项、编译并把静态库链入主绑定，审计也从同一份清单取额外的头目录与类名，不要求调用方另传 `--extra-header-dir`。门禁显式传 `--allow-known-gaps`，只允许已登记并逐项披露的缺口；未登记缺口、错型或元数据错误仍失败（不带该参数时，有已知缺口也会失败）。
 
-2. 生成公开的库 wheel 和内部验收用 Designer wheel。后者只供下面的隔离安装/覆盖报告使用，**不进入上传 artifact，也不是 GitHub Release 附件**。
+2. 生成公开的库 wheel，以及内部验收用 Designer wheel、内部打包用示例 wheel。后两者**不进入上传 artifact，也不是 GitHub Release 附件**；示例 wheel 只作为下一步 onefile 的输入。
 3. 由 [`build_designer_onefile.py`](../scripts/build_designer_onefile.py) 生成便携 `shadcn-designer.exe`，然后用 `check_designer_onefile.py` 校验 x64 GUI PE，在隔离宿主环境路径的运行中加载随包 PySide6/原生绑定、注册全部当前包装类，并确认退出后清理解包目录。
-4. 新建 `build/release-venv`，安装 `pyside6==6.10.1`、`libclang==18.1.1`、刚生成的库 wheel 和内部验收用 Designer wheel；用该环境的 Python 重跑顶层加载检查，再以 `--use-installed-runtime` 重跑成员级审计（结果写 `build/binding-audit-installed.json`），最后由报告生成器核对安装路径、元数据版本、原生模块哈希和成员审计门禁。这样安装后的 wheel 是实际被审计的对象，源码目录导入不能冒充安装验收。
-5. 只暂存四个交接文件供 `actions/upload-artifact@v7` 传给 `publish`：库 wheel、onefile、自动生成的 `release-info.md`、成员审计 JSON；必须恰有四个，且明确断言其中不能有 `shadcn_designer-*.whl`。
+4. 由 [`build_example_onefile.py`](../scripts/build_example_onefile.py) 把示例 wheel 和最小便携 Qt Widgets/Network 运行时装进 `dist/example/shadcn-example.exe`；[`check_example_onefile.py`](../scripts/check_example_onefile.py) 隔离宿主路径，核对回退后的短侧栏品牌、保留的完整窗口标题、全部 109 页可构建且未跳过，再以随包 Python 离屏启动并验证整窗截图。
+5. 新建 `build/release-venv`，安装 `pyside6==6.10.1`、`libclang==18.1.1`、刚生成的库 wheel 和内部验收用 Designer wheel；用该环境的 Python 重跑顶层加载检查，再以 `--use-installed-runtime` 重跑成员级审计（结果写 `build/binding-audit-installed.json`），最后由报告生成器核对安装路径、元数据版本、原生模块哈希和成员审计门禁。这样安装后的 wheel 是实际被审计的对象，源码目录导入不能冒充安装验收。
+6. 只暂存五个交接文件供 `actions/upload-artifact@v7` 传给 `publish`：库 wheel、两个 onefile、自动生成的 `release-info.md`、成员审计 JSON；必须恰有五个，且明确断言其中不能有 `shadcn_designer-*.whl` 或 `shadcn_example-*.whl`。
 
 本地可先单独运行不需要完整 Windows 构建的自动化单测和便携成品检查（其余构建后回归见 [README](../README.md) 第 6 节）：
 
@@ -78,19 +79,22 @@ uv run python scripts/check_binding_member_audit.py
 uv run --with libclang==18.1.1 python scripts/audit_binding_members.py --allow-known-gaps --output build/binding-audit.json --markdown build/binding-audit.md
 uv run --with nuitka==4.4.4 --with zstandard python scripts/build_designer_onefile.py
 uv run python scripts/check_designer_onefile.py
+# 先按 README 第 12.1 节构建示例 wheel；两项检查通过后再启动成品做真实窗口验收
+uv run --with nuitka==4.4.4 --with zstandard python scripts/build_example_onefile.py
+uv run python scripts/check_example_onefile.py
 ```
 
 `check_release_automation.py` 和 `check_binding_member_audit.py` 是离线单测；前者用模拟响应覆盖 Release 查询的 404、权限/服务错误和网络失败，后者用固定 wrapper 表和仿真元数据注入缺失/错型，不访问 GitHub API。`check_single_instance.py` 则实际创建 Qt 应用、首实例和独立次进程，不是模拟；这些本地检查仍不能替代真实构建上的成员审计或 GitHub 上的实际运行。
 
 ## 3. Release 内容与实测覆盖报告
 
-`publish` 只在所有构建、测试、打包与安装验收通过后才运行，并具有创建 Release 的 `contents: write`；`prepare` 的写权限仅用于推送同步提交，`build` 只读。下载 artifact 后核对两种 wheel 数量：库 wheel 恰一份，`shadcn_designer-*.whl` 零份；交接目录恰四个文件。再次检查同名 tag/Release 不存在，然后 `gh release create` 创建 `v<version>`，目标是实际编译提交、标为 latest。
+`publish` 只在所有构建、测试、打包与安装验收通过后才运行，并具有创建 Release 的 `contents: write`；`prepare` 的写权限仅用于推送同步提交，`build` 只读。下载 artifact 后核对库 wheel 恰一份，`shadcn_designer-*.whl`、`shadcn_example-*.whl` 均零份；交接目录恰五个文件。再次检查同名 tag/Release 不存在，然后 `gh release create` 创建 `v<version>`，目标是实际编译提交、标为 latest。
 
-- **GitHub Release 的附件**：`shadcn-<version>-cp312-cp312-win_amd64.whl`、`shadcn-designer.exe` 与机器可读的 `binding-audit.json`。后者记录每个成员的声明、wrapper 签名和逐项核对状态；不发布内部 Designer wheel。
+- **GitHub Release 的四个下载附件**：`shadcn-<version>-cp312-cp312-win_amd64.whl`、`shadcn-designer.exe`、`shadcn-example.exe` 与机器可读的 `binding-audit.json`。审计文件记录每个成员的声明、wrapper 签名和逐项核对状态；不发布内部 Designer/示例 wheel。
 - **Release 正文**：自动生成的 `release-info.md`，通过 `--notes-file` 写入，不再重复作为下载附件。
 - 正常流程不会出现「当前版本 `1.8.5`、却已有 `v1.9.0` Release」；若仓库历史被回退或外部意外创建了同名 Release，`publish` 会拒绝覆盖或重传，不放宽为强制更新。
 
-[`gen_release_notes.py`](../scripts/gen_release_notes.py) 报告本次版本/上游 SHA/仓库提交、库 wheel 与 onefile 的名称/大小/SHA-256，以及类级和成员级覆盖清单。报告自身是发布正文，无法在正文中自列自己的哈希。`--member-audit` 只接受已在隔离 venv 运行、`runtime_mode=installed`、原生模块哈希与生成 wrapper 一致的成员审计，并再次核对导出/绑定名单与头文件一致。
+[`gen_release_notes.py`](../scripts/gen_release_notes.py) 报告本次版本/上游 SHA/仓库提交、库 wheel 与两个 onefile 的名称/大小/SHA-256，以及类级和成员级覆盖清单。报告自身是发布正文，无法在正文中自列自己的哈希。`--member-audit` 只接受已在隔离 venv 运行、`runtime_mode=installed`、原生模块哈希与生成 wrapper 一致的成员审计，并再次核对导出/绑定名单与头文件一致。
 
 ### 3.1 Wheel：类级与成员级绑定覆盖
 

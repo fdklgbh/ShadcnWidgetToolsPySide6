@@ -8,6 +8,10 @@
 """
 from __future__ import annotations
 
+# 侧栏用短品牌，避免导航栏截断名称；完整长名只保留在窗口标题里。
+APP_NAME = "ShadcnWidgetTools"
+WINDOW_TITLE = "ShadcnWidgetToolsPySide6 示例"
+
 
 def main() -> int:
     from .app import run
@@ -15,4 +19,4 @@ def main() -> int:
     return run()
 
 
-__all__ = ["main"]
+__all__ = ["APP_NAME", "WINDOW_TITLE", "main"]
